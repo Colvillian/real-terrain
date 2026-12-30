@@ -1,4 +1,4 @@
-# AGENTS.md — Real Therm (Colvillian/Thermals-3d)
+# AGENTS.md — Real Terrain (Colvillian/real-terrain)
 
 ## Stack & Constraints
 - Pure browser ES modules (`<script type="module">`) deployable directly to GitHub Pages. No build step, no bundler, no frameworks unless explicitly approved.

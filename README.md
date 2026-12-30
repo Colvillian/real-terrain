@@ -1,8 +1,10 @@
-# Real Therm
+# Real Terrain
 
-Colvillian / Thermals-3d — browser-based thermal terrain visualization.
+Colvillian / real-terrain — browser-based thermal terrain visualization.
 
 Pure browser ES modules, no build step, deploys straight to GitHub Pages.
+
+**Live:** https://colvillian.github.io/real-terrain/
 
 ## Start here
 - **`AGENTS.md`** — the manifest: stack, constraints, architectural boundaries, and git workflow. Read this first.
