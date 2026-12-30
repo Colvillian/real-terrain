@@ -140,9 +140,7 @@ export class MapLibreAdapter extends ViewportAdapter {
 
   _applyFlow({ bounds }) {
     const src = this.map.getSource('flow');
-    if (src) {
-      src.setGeometry(bounds);
-    } else {
+    if (!src) {
       this.map.addSource('flow', {
         type: 'canvas',
         canvas: this._flow.canvas,
@@ -157,8 +155,12 @@ export class MapLibreAdapter extends ViewportAdapter {
       });
       this._forceFlowMipmaps();
     }
+    // Canvas-source coordinates are the fixed patch bounds, set once at
+    // creation (canvas sources expose no geometry setter); the live canvas
+    // contents update every frame. Re-assert visibility and keep the layer
+    // above overlays + terrain on every re-apply.
     this.setFlowVisible(this._flowVisible);
-    this.map.moveLayer('flow'); // particles on top of overlays + terrain
+    this.map.moveLayer('flow');
   }
 
   // MapLibre binds canvas-source textures with min filter
