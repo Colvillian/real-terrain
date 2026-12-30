@@ -63,12 +63,14 @@ Run it before pushing.
 - Small, atomic commits.
 
 ## Branch state
-- `main` — at `1a7eb17`, Milestone 5.5 merged (thermal heat overlay, flow
-  density & speed scaling, shorter tails).
-- `fix/night-drainage-owns-the-canyon` — unmerged, cut from `main` @
-  `1a7eb17`, four commits: `958bbec` (drainage owns the canyon), `d98590e`
-  (barrier swirl), `11259cf` (drainage slope floor at light wind), `aec360a`
-  (stateful cold pool). The night-wind physics contract lives in
-  `docs/night-flow-rules.md`.
+- `main` — Milestone 5.5 merged at `1a7eb17` (thermal heat overlay, flow
+  density & speed scaling, shorter tails), then the night-drainage branch
+  merged on top (no-ff).
+- `fix/night-drainage-owns-the-canyon` — merged into `main` (no-ff), cut
+  from `main` @ `1a7eb17`, seven commits: `958bbec` (drainage owns the
+  canyon), `d98590e` (barrier swirl), `11259cf` (drainage slope floor at
+  light wind), `aec360a` (stateful cold pool), `5183b8a` (night-flow rules
+  doc), `4fe3431` (diag scripts), `c5be7e2` (audit handoff). The night-wind
+  physics contract lives in `docs/night-flow-rules.md`.
 - Older feature branches (`feat/sun-aspect-compass`, `feat/landforms`, etc.)
   remain unmerged; their work is superseded by what is now on `main`.
