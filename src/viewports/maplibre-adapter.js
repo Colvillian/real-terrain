@@ -145,13 +145,14 @@ export class MapLibreAdapter extends ViewportAdapter {
   }
 
   // --- Airflow particles ---------------------------------------------------
-  // Drape the FlowCanvas over the 3D DEM as an animated canvas raster source,
-  // positioned above the active overlay layer.
+  // Drape the FlowCanvas over the 3D DEM as a raster layer above the active
+  // overlay. MapLibre's native canvas source proved unreliable for live
+  // animation (its texture upload stalls against the compositor), so the
+  // frame is pushed through the same image-source updateImage() path the
+  // thermal overlay uses — proven live on this map.
   setFlowField(field, bounds) {
     this._flow = this._flow ?? new FlowCanvas({
-      // Animated canvas sources only re-read their canvas when the map
-      // renders; an idle map would freeze the trails. Repaint each frame.
-      onFrame: () => this.map.triggerRepaint(),
+      onFrame: () => this._pushFlow(),
     });
     this._flow.setField(field);
     const pending = { field, bounds };
@@ -159,13 +160,22 @@ export class MapLibreAdapter extends ViewportAdapter {
     if (this._ready) this._applyFlow(pending);
   }
 
+  _pushFlow() {
+    const src = this._ready ? this.map.getSource('flow') : null;
+    if (!src || !this._flow || src._request) return;
+    // updateImage() aborts any in-flight load and nulls the texture so the
+    // next paint re-uploads. Gating on _request (instead of a busy flag)
+    // guarantees no overlap: aborted loads fire source error events that
+    // would spam the console, and a skipped frame is invisible at 60 fps.
+    src.updateImage({ url: this._flow.canvas.toDataURL('image/png') });
+  }
+
   _applyFlow({ bounds }) {
     const src = this.map.getSource('flow');
     if (!src) {
       this.map.addSource('flow', {
-        type: 'canvas',
-        canvas: this._flow.canvas,
-        animate: true,
+        type: 'image',
+        url: this._flow.canvas.toDataURL('image/png'),
         coordinates: bounds,
       });
       this.map.addLayer({
@@ -174,33 +184,12 @@ export class MapLibreAdapter extends ViewportAdapter {
         source: 'flow',
         paint: { 'raster-opacity': 0.95 },
       });
-      this._forceFlowMipmaps();
     }
-    // Canvas-source coordinates are the fixed patch bounds, set once at
-    // creation (canvas sources expose no geometry setter); the live canvas
-    // contents update every frame. Re-assert visibility and keep the layer
-    // above overlays + terrain on every re-apply.
+    // Image-source coordinates are the fixed patch bounds, set once at
+    // creation; the live canvas contents update every frame. Re-assert
+    // visibility and keep the layer above overlays + terrain on re-apply.
     this.setFlowVisible(this._flowVisible);
     this.map.moveLayer('flow');
-  }
-
-  // MapLibre binds canvas-source textures with min filter
-  // LINEAR_MIPMAP_NEAREST. A 512×512 canvas with no mipmap chain is an
-  // incomplete texture and samples as opaque black, hiding the terrain.
-  // Force useMipmap on every upload so the chain stays fresh.
-  _forceFlowMipmaps() {
-    const src = this.map.getSource('flow');
-    const origPrepare = src.prepare.bind(src);
-    src.prepare = (...args) => {
-      const result = origPrepare(...args);
-      const tex = src.texture;
-      if (tex && !tex._mipWrapped) {
-        tex._mipWrapped = true;
-        const origUpdate = tex.update.bind(tex);
-        tex.update = (img, opts) => origUpdate(img, { ...opts, useMipmap: true });
-      }
-      return result;
-    };
   }
 
   setFlowVisible(visible) {
@@ -208,9 +197,6 @@ export class MapLibreAdapter extends ViewportAdapter {
     if (this._flow) this._flow.setVisible(visible);
     if (this._ready && this.map.getLayer('flow')) {
       this.map.setLayoutProperty('flow', 'visibility', visible ? 'visible' : 'none');
-      // Nudge the canvas source whenever Flow is on; never paused by Time.
-      const src = this.map.getSource('flow');
-      src?.play?.();
     }
   }
 
