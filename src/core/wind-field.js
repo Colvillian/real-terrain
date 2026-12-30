@@ -186,10 +186,13 @@ export function computeWindField(patch, env = {}) {
 
       // Slope-coupled thermal vector: positive drive pushes upslope at ms;
       // negative drive is the katabatic drainage wind at katMs — strong enough
-      // to carry flow down the canyon against a prevailing breeze.
+      // to carry flow down the canyon against a prevailing breeze. Night
+      // drainage keeps a floor on gentle slopes too: cold air drains off even
+      // shallow facets, so a light breeze can't lift the whole windward side.
       const tvMs = drive < 0 ? THERMAL_COUPLING.katMs : THERMAL_COUPLING.ms;
-      let tvx = ux * slopeSin * drive * tvMs * thermScale;
-      let tvy = uy * slopeSin * drive * tvMs * thermScale;
+      const tvSlope = drive < 0 ? 0.25 + slopeSin : slopeSin;
+      let tvx = ux * tvSlope * drive * tvMs * thermScale;
+      let tvy = uy * tvSlope * drive * tvMs * thermScale;
 
       // Draw channelization during katabatic drainage on DRAW pixels.
       if (drive < 0 && classes[i] === LANDFORM.DRAW) {
