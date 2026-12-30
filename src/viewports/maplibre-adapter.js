@@ -1,4 +1,5 @@
 import { ViewportAdapter } from './adapter.js';
+import { FlowCanvas } from './flow-canvas.js';
 
 // MapLibre GL JS viewport implementation.
 // ALL MapLibre-specific code lives in this file and nowhere else.
@@ -12,6 +13,9 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._canvas = null;
     this._opacities = {};
     this._ready = false;
+    this._flow = null;          // FlowCanvas, created on first setFlowField
+    this._flowVisible = true;
+    this._pendingFlow = null;   // { field, bounds } queued until style load
     this.map = new maplibregl.Map({
       container,
       style: {
@@ -28,6 +32,7 @@ export class MapLibreAdapter extends ViewportAdapter {
       this._addDem();
       if (this.patch) this._fit();
       if (this._pendingOverlay) this._drawOverlay(this._pendingOverlay);
+      if (this._pendingFlow) this._applyFlow(this._pendingFlow);
     });
   }
 
@@ -68,15 +73,17 @@ export class MapLibreAdapter extends ViewportAdapter {
     const src = this.map.getSource(id);
     if (src) {
       src.updateImage({ url });
-      return;
+    } else {
+      this.map.addSource(id, { type: 'image', url, coordinates: bounds });
+      this.map.addLayer({
+        id,
+        type: 'raster',
+        source: id,
+        paint: { 'raster-opacity': this._opacities[id] ?? 0.75 },
+      });
     }
-    this.map.addSource(id, { type: 'image', url, coordinates: bounds });
-    this.map.addLayer({
-      id,
-      type: 'raster',
-      source: id,
-      paint: { 'raster-opacity': this._opacities[id] ?? 0.75 },
-    });
+    // Keep airflow particles above whatever overlay is active.
+    if (this._ready && this.map.getLayer('flow')) this.map.moveLayer('flow');
   }
 
   setOverlayOpacity(id, opacity) {
@@ -102,6 +109,58 @@ export class MapLibreAdapter extends ViewportAdapter {
       maxzoom: 14,
     });
     this.map.setTerrain({ source: 'dem', exaggeration: 1.0 });
+  }
+
+  // --- Airflow particles ---------------------------------------------------
+  // Drape the FlowCanvas over the 3D DEM as an animated canvas raster source,
+  // positioned above the active overlay layer.
+  setFlowField(field, bounds) {
+    this._flow = this._flow ?? new FlowCanvas();
+    this._flow.setField(field);
+    const pending = { field, bounds };
+    this._pendingFlow = pending;
+    if (this._ready) this._applyFlow(pending);
+  }
+
+  _applyFlow({ bounds }) {
+    const src = this.map.getSource('flow');
+    if (src) {
+      src.setGeometry(bounds);
+    } else {
+      this.map.addSource('flow', {
+        type: 'canvas',
+        canvas: this._flow.canvas,
+        animate: true,
+        coordinates: bounds,
+      });
+      this.map.addLayer({
+        id: 'flow',
+        type: 'raster',
+        source: 'flow',
+        paint: { 'raster-opacity': 0.95 },
+      });
+    }
+    this.setFlowVisible(this._flowVisible);
+    this.map.moveLayer('flow'); // particles on top of overlays + terrain
+  }
+
+  setFlowVisible(visible) {
+    this._flowVisible = visible;
+    if (this._flow) this._flow.setVisible(visible);
+    if (this._ready && this.map.getLayer('flow')) {
+      this.map.setLayoutProperty('flow', 'visibility', visible ? 'visible' : 'none');
+    }
+  }
+
+  // Tear everything down: pause the particle loop, drop the flow source.
+  destroy() {
+    if (this._flow) this._flow.destroy();
+    this._flow = null;
+    if (this._ready) {
+      if (this.map.getLayer('flow')) this.map.removeLayer('flow');
+      if (this.map.getSource('flow')) this.map.removeSource('flow');
+    }
+    this.map.remove();
   }
 
   resize() {
