@@ -9,7 +9,7 @@ import { FlowCanvas } from './flow-canvas.js';
 
 // Image sources map coordinates[0..3] to image corners TL, TR, BR, BL; patch
 // bounds are [SW, SE, NE, NW] — rotate or every draped raster mirrors N-S.
-const imageCoords = ([sw, se, ne, nw]) => [nw, ne, se, sw];
+export const imageCoords = ([sw, se, ne, nw]) => [nw, ne, se, sw];
 
 export class FlowSource {
   constructor(map) {

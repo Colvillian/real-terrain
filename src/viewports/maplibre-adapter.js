@@ -1,5 +1,5 @@
 import { ViewportAdapter } from './adapter.js';
-import { FlowSource } from './flow-source.js';
+import { FlowSource, imageCoords } from './flow-source.js';
 import { AloftRibbons } from './aloft-ribbons.js';
 import { BasemapStack } from './basemap-stack.js';
 import { ContourLayer } from './contour-layer.js';

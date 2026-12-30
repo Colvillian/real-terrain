@@ -7,14 +7,14 @@
 //
 // Projection convention (verified numerically against map.project): x =
 // (lon+180)/360, y = the standard mercator lat formula, z = alt /
-// (2*pi*R*cos(lat)) with R = 6371008.8 m; clip = transform.mercatorMatrix *
-// [x, y, z, 1] (column-major), divide by clip.w, screen x = (clip.x/w*0.5+0.5)
-// *W, screen y = (0.5 - clip.y/w*0.5)*H — clip space is y-up.
+// (2*pi*R*cos(lat)), R = 6371008.8 m; clip = mercatorMatrix * [x,y,z,1]
+// (column-major), divide by clip.w; screen y = (0.5 - clip.y/w*0.5)*H.
 
 import {
-  createAloftPool, stepAloft, readAloftTrail, speedAlpha, SPEED_FLOOR,
+  createAloftPool, stepAloft, readAloftTrail,
   ALOFT_TRAIL, ALOFT_BASE, ALOFT_CAP,
 } from '../core/aloft-advect.js';
+import { speedAlpha, SPEED_FLOOR } from '../core/particle-advect.js';
 import { brighten, rgba, ELECTRIC } from './flow-ribbons.js';
 
 const SEED = 20261230, SPEED_SCALE = 150; // seed / visual m/s multiplier
