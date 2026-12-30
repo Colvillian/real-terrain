@@ -4,7 +4,7 @@
 //
 // The heatmap is a diverging thermal-drive ramp colored from the coupled
 // diurnal wind field's thermalDrive: warm gold -> amber -> burnt orange/red
-// for active anabatic upslope, cyan-blue -> deep indigo for katabatic
+// for active anabatic upslope, turquoise -> violet-indigo for katabatic
 // drainage and rain downdrafts, fully transparent inside a small deadband
 // around zero so Topo contours and satellite imagery stay crisp where
 // thermal forcing is weak. The raw drive field is piecewise flat (binary
@@ -70,7 +70,7 @@ function getShadow(patch, sun) {
 
 // Diverging thermal-drive ramp, tuned to drape over Topo, Hybrid, and LiDAR:
 //   positive drive: warm gold -> amber -> burnt orange/red (anabatic heating)
-//   negative drive: cyan-blue -> deep blue -> deep indigo (katabatic chill)
+//   negative drive: turquoise -> deep blue -> violet-indigo (katabatic chill)
 //   |drive| <= THERMAL_DEAD: fully transparent — a small deadband around
 //   zero keeps contours and imagery crisp where thermal forcing is weak.
 //   Alpha scales smoothly with intensity across the whole ramp.
@@ -80,9 +80,9 @@ const WARM_STOPS = [
   [226, 68, 38],    // burnt orange/red (strong anabatic drive)
 ];
 const COOL_STOPS = [
-  [96, 204, 236],   // cyan-blue (weak drainage)
-  [72, 128, 228],   // deep blue (moderate drainage)
-  [88, 88, 216],    // deep indigo (strong katabatic / rain chill)
+  [72, 216, 216],   // turquoise (weak drainage) — hue well clear of deep blue
+  [56, 116, 236],   // deep blue (moderate drainage)
+  [108, 72, 228],   // violet-indigo (strong katabatic / rain chill)
 ];
 export const THERMAL_DEAD = 0.05; // |drive| at or below this renders alpha 0
 const ALPHA_MAX = 220;
