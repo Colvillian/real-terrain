@@ -36,6 +36,10 @@ self.onmessage = async (e) => {
 };
 
 const phases = { fetch: 0, decode: 0 };
+// One canvas reused for every tile and every generation: per-tile canvases
+// each held GPU-backed memory until GC.
+const cv = new OffscreenCanvas(TILE, TILE);
+const ctx = cv.getContext('2d', { willReadFrequently: true });
 
 async function loadTile(t, minX, minY, grid, gw) {
   const url = `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${t.z}/${t.x}/${t.y}.png`;
@@ -46,9 +50,8 @@ async function loadTile(t, minX, minY, grid, gw) {
     if (!resp.ok) return;
     const d0 = performance.now();
     const bmp = await createImageBitmap(await resp.blob());
-    const cv = new OffscreenCanvas(TILE, TILE);
-    const ctx = cv.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(bmp, 0, 0);
+    bmp.close();   // release the GPU-backed bitmap; every generation makes ~24
     const d = ctx.getImageData(0, 0, TILE, TILE).data;
     phases.decode += performance.now() - d0;
     const ox = (t.x - minX) * TILE, oy = (t.y - minY) * TILE;
