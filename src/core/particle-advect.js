@@ -12,11 +12,13 @@
 // actual advected path. The buffer is shared-head: on every cadence step (once
 // per trailEvery steps) all particles write their position into the same slot,
 // so reading backwards from pool._head yields the newest recorded point first.
-// The slower cadence lets a full tail span ~0.5 s of path, so it bends around
-// terrain turns instead of reading as a rigid stick. The trail resets on
-// respawn so a relocated particle never stretches a line across the map.
+// The tail span is (TRAIL-1)·trailEvery steps — 12 steps at the default
+// cadence, ~50% of the old 6-point/25-step tail: tight, punchy comma wisps
+// that still bend around terrain turns instead of reading as a rigid stick.
+// The trail resets on respawn so a relocated particle never stretches a line
+// across the map, and freshly density-activated particles re-anchor theirs.
 
-export const TRAIL = 6; // ring-buffer depth — tight 6-point curved tails
+export const TRAIL = 3; // ring-buffer depth — tight 3-point curved tails
 
 function nextRandom(pool) {
   // LCG identical in spirit to synthElevation: deterministic per seed.
@@ -66,6 +68,7 @@ export function createParticlePool(count, seed = 1) {
     trailCount: new Uint8Array(count),
     _head: 0,
     _sample: 0,
+    _active: count, // density slider scales this; the pool itself never moves
     _seed: seed >>> 0 || 1,
   };
   for (let i = 0; i < count; i++) {
@@ -89,16 +92,45 @@ function sampleBilinear(grid, width, height, px, py) {
   return top * (1 - fy) + bot * fy;
 }
 
+// Speed-coupled visibility: local wind speed softly gates head/tail alpha so
+// calm air (< ~2 m/s) reads as quiet, faint wisps while brisk/stormy ridges
+// (> ~6 m/s) render crisp and bold. Smoothstep between the two thresholds,
+// with a floor so calm particles never fully vanish even at 2.0× density.
+export const SPEED_SOFT = 1.8;   // m/s: at or below this, particles are softest
+export const SPEED_BRIGHT = 6.5; // m/s: at or above this, full alpha + brightness
+export const SPEED_FLOOR = 0.35; // alpha floor for calm air
+export function speedAlpha(speedMs) {
+  const t = (speedMs - SPEED_SOFT) / (SPEED_BRIGHT - SPEED_SOFT);
+  const c = t <= 0 ? 0 : t >= 1 ? 1 : t;
+  return SPEED_FLOOR + (1 - SPEED_FLOOR) * c * c * (3 - 2 * c);
+}
+
 // Advance the pool by dtSec over `field` (a computeWindField() result).
-// opts: { speedScale = 2, stallSpeed = 0.05, maxAgeSec = 8, trailEvery = 5 }.
+// opts: { speedScale = 2, stallSpeed = 0.05, maxAgeSec = 8, trailEvery = 6,
+//         activeCount = pool.count }.
 // trailEvery is the history cadence: a trail point is recorded every that
-// many steps, so a full tail spans ~0.5 s of advected path and bends around
-// terrain turns instead of reading as a rigid stick.
+// many steps, so a full tail spans (TRAIL-1)·trailEvery steps of advected
+// path and bends around terrain turns instead of reading as a rigid stick.
+// activeCount (density slider) advects and records only the first N particles;
+// the pool is allocated once at the 2.0× ceiling, so dragging is GC-free.
+// Newly activated particles re-anchor their trail to their current position —
+// a slider drag never stretches a stale streak across the map.
 export function stepParticles(pool, field, dtSec, opts = {}) {
-  const { speedScale = 2, stallSpeed = 0.05, maxAgeSec = 8, trailEvery = 5 } = opts;
+  const { speedScale = 2, stallSpeed = 0.05, maxAgeSec = 8, trailEvery = 6 } = opts;
   const { width, height, metersPerPixel: mpp, vx, vy, thermalDrive } = field;
   const invX = 1 / ((width - 1) * mpp);   // (m/s)·s -> normalized x
   const invY = 1 / ((height - 1) * mpp);  // (m/s)·s -> normalized y
+
+  const active = opts.activeCount == null
+    ? pool.count
+    : Math.max(0, Math.min(pool.count, opts.activeCount | 0));
+  for (let i = pool._active; i < active; i++) {
+    pool.trailCount[i] = 1;
+    const slot = i * TRAIL + pool._head;
+    pool.trailX[slot] = pool.x[i];
+    pool.trailY[slot] = pool.y[i];
+  }
+  pool._active = active;
 
   // Advance the shared ring head only on cadence steps, so reading backwards
   // from it gives newest-first recorded history.
@@ -106,7 +138,7 @@ export function stepParticles(pool, field, dtSec, opts = {}) {
   const record = pool._sample === 0;
   if (record) pool._head = (pool._head + 1) % TRAIL;
 
-  for (let i = 0; i < pool.count; i++) {
+  for (let i = 0; i < active; i++) {
     const px = pool.x[i] * (width - 1);
     const py = pool.y[i] * (height - 1);
     const fvx = sampleBilinear(vx, width, height, px, py);
