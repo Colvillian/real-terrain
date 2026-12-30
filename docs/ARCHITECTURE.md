@@ -1,9 +1,9 @@
-# Architecture — Real Therm (Colvillian / Thermals-3d)
+# Architecture — Real Terrain (Colvillian / real-terrain)
 
 Required reading before starting any milestone (see `AGENTS.md`).
 
 ## Overview
-Real Therm renders thermal overlays on terrain in the browser. It is pure ES
+Real Terrain renders thermal overlays on terrain in the browser. It is pure ES
 modules with no build step and deploys directly to GitHub Pages.
 
 ## Directory layout
