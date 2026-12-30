@@ -55,10 +55,10 @@ viewport.setTerrainPatch(patch);
 register({ id: 'shadows', run: shadowsPlugin });
 
 // --- Layer state: three independent toggles. Startup defaults: Shadows On,
-// Flow On, Vectors Off so the view opens cleanly on the curved swimming wind
-// particles. Shadows gates the shadow wash + its opacity row; Flow and Vectors
-// are pure viewport visibility toggles over the shared wind-field solve.
-const layers = { shadows: true, flow: true, vectors: false };
+// Flow On, Ridges Off so the view opens cleanly on the curved swimming wind
+// particles. Shadows gates the shadow wash + its opacity row; Flow and Ridges
+// are pure viewport visibility toggles (ridges are static patch geometry).
+const layers = { shadows: true, flow: true, ridges: false };
 
 // --- Weather state (SI internally; HUD converts) -----------------------------
 const weather = {
@@ -76,7 +76,7 @@ const hud = {
   play: document.getElementById('hud-play'),
   shadows: document.getElementById('hud-shadows'),
   flow: document.getElementById('hud-flow'),
-  vectors: document.getElementById('hud-vectors'),
+  ridges: document.getElementById('hud-ridges'),
   opacityRow: document.getElementById('hud-opacity-row'),
   opacity: document.getElementById('hud-opacity'),
   opacityLabel: document.getElementById('hud-opacity-label'),
@@ -119,7 +119,7 @@ function buildDate() {
   return new Date(y, m - 1, d, Math.floor(slot / 4), (slot % 4) * 15, 0, 0);
 }
 
-// Wind field for the particle + vector layers. Shadow is cached per sun
+// Wind field for the particle layer. Shadow is cached per sun
 // position and landforms come from the shared WeakMap cache, so weather/slider
 // scrubs only re-run the cheap O(W·H) solve — never the geometry analyses.
 let shadowCache = { key: '', shadow: null };
@@ -151,7 +151,7 @@ function render() {
     viewport.removeOverlay('shadows');
   }
 
-  // One wind-field solve drives both the particle ribbons and the arrow grid.
+  // One wind-field solve drives the particle ribbons; ridge crests are static.
   const field = flowField(date);
   viewport.setFlowField(field, patch.bounds);
 
@@ -221,10 +221,10 @@ hud.flow.addEventListener('click', () => {
   setPill(hud.flow, layers.flow);
   viewport.setFlowVisible(layers.flow);
 });
-hud.vectors.addEventListener('click', () => {
-  layers.vectors = !layers.vectors;
-  setPill(hud.vectors, layers.vectors);
-  viewport.setVectorsVisible(layers.vectors);
+hud.ridges.addEventListener('click', () => {
+  layers.ridges = !layers.ridges;
+  setPill(hud.ridges, layers.ridges);
+  viewport.setRidgesVisible(layers.ridges);
 });
 
 // Compact panel collapse: everything but the header row hides.
