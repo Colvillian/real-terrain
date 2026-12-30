@@ -16,6 +16,8 @@ import { boundsToCorners } from './data/terrarium.js';
 import { SunCompass } from './hud/sun-compass.js';
 import { Playback, nextSlot } from './hud/playback.js';
 import { wireWeather, MPH } from './hud/weather.js';
+import { wireBasemapControls } from './hud/basemap.js';
+import { wireLandformControls } from './hud/landforms.js';
 
 // Real mountain test box (Kettle Crest / NE WA). Easy to swap.
 export const DEFAULT_BOUNDS = { west: -118.42, south: 48.62, east: -118.32, north: 48.69 };
@@ -69,6 +71,8 @@ const hud = {
   timeLabel: document.getElementById('hud-time-label'),
   overlay: document.getElementById('hud-overlay'),
   opacity: document.getElementById('hud-opacity'),
+  opacityLabel: document.getElementById('hud-opacity-label'),
+  basemaps: document.getElementById('hud-basemaps'),
   localTime: document.getElementById('hud-local-time'),
   az: document.getElementById('hud-az'),
   el: document.getElementById('hud-el'),
@@ -102,33 +106,6 @@ const hud = {
   sunEl: document.getElementById('hud-sun-el'),
   play: document.getElementById('hud-play'),
 };
-
-// Landform overlay state + per-mode legend swatches.
-let landformMode = 'composite';
-const LEGENDS = {
-  composite: [
-    ['Ridge', 'rgb(255,190,60)'],
-    ['Draw', 'rgb(64,214,224)'],
-    ['Bench', 'rgb(56,232,130)'],
-    ['Saddle', 'rgb(255,84,220)'],
-  ],
-  'slope-band': [
-    ['15–45% band', 'linear-gradient(90deg, rgb(255,196,80), rgb(80,220,140))'],
-  ],
-  aspect: [
-    ['N', 'rgb(70,130,230)'],
-    ['E', 'rgb(255,190,70)'],
-    ['S', 'rgb(235,90,50)'],
-    ['W', 'rgb(170,90,220)'],
-  ],
-};
-
-function renderLandformLegend() {
-  hud.lfLegend.innerHTML = LEGENDS[landformMode]
-    .map(([label, color]) =>
-      `<span><span class="sw" style="background:${color}"></span>${label}</span>`)
-    .join('');
-}
 
 const fmtSlot = (slot) =>
   `${String(Math.floor(slot / 4)).padStart(2, '0')}:${String((slot % 4) * 15).padStart(2, '0')}`;
@@ -164,12 +141,11 @@ function render() {
   const overlay = hud.overlay.value;
   const t0 = performance.now();
   const out = overlay === 'off' ? null
-    : run(overlay, patch, overlay === 'landforms' ? { date, landformMode } : { date, weather });
+    : run(overlay, patch, overlay === 'landforms' ? { date, landformMode: landforms.getMode() } : { date, weather });
   const ms = performance.now() - t0;
 
   if (out) {
     viewport.setOverlayTexture(out.id, patch.bounds, out.overlayRGBA);
-    viewport.setOverlayOpacity(out.id, Number(hud.opacity.value));
   } else {
     viewport.removeOverlay('shadows');
     viewport.removeOverlay('thermal');
@@ -182,8 +158,7 @@ function render() {
   viewport.setFlowField(field, patch.bounds);
 
   // Landform sub-row only while the Landforms overlay is active.
-  hud.lfRow.hidden = overlay !== 'landforms';
-  hud.lfLegendRow.hidden = overlay !== 'landforms';
+  landforms.setVisible(overlay === 'landforms');
 
   const label = fmtSlot(Number(hud.time.value));
   hud.timeLabel.textContent = label;
@@ -208,9 +183,14 @@ function schedule() {
   if (rafId) return;
   rafId = requestAnimationFrame(() => { rafId = 0; render(); });
 }
-for (const el of [hud.date, hud.time, hud.overlay, hud.opacity]) {
+for (const el of [hud.date, hud.time, hud.overlay]) {
   el.addEventListener('input', schedule);
 }
+// Overlay opacity: instantaneous paint change — no physics recomputation.
+hud.opacity.addEventListener('input', () => {
+  hud.opacityLabel.textContent = `${hud.opacity.value}%`;
+  viewport.setOverlayOpacity(Number(hud.opacity.value) / 100);
+});
 // Manual slider drag stops ONLY the clock; particles keep flowing.
 hud.time.addEventListener('input', () => playback.stop());
 
@@ -236,18 +216,15 @@ hud.flow.addEventListener('click', () => {
   viewport.setFlowVisible(flowVisible);
 });
 
-// Landform mode buttons: switch mode, refresh legend, re-render.
-for (const btn of hud.lfModes.querySelectorAll('button')) {
-  btn.addEventListener('click', () => {
-    landformMode = btn.dataset.mode;
-    for (const b of hud.lfModes.querySelectorAll('button')) {
-      b.classList.toggle('on', b === btn);
-    }
-    renderLandformLegend();
-    schedule();
-  });
-}
-renderLandformLegend();
+// Landform mode buttons + legend (widget lives in src/hud/landforms.js).
+const landforms = wireLandformControls(
+  { row: hud.lfRow, legendRow: hud.lfLegendRow, legend: hud.lfLegend, modes: hud.lfModes },
+  schedule,
+);
+
+// Basemap segmented selector: visibility toggles only — no style rebuild, so
+// 3D terrain and wind particles never flicker or stall on switch.
+wireBasemapControls(hud.basemaps, (id) => viewport.setBasemap(id));
 
 // Align weather state with the initial slider values, then first render.
 weather.windSpeedMs = Number(hud.wind.value) * MPH;

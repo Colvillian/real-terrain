@@ -14,7 +14,7 @@
     /* Floating HUD — compact, non-intrusive, plain HTML/CSS. */
     #hud {
       position: absolute; top: 12px; left: 12px; z-index: 10;
-      width: 232px; padding: 10px 12px;
+      width: 268px; padding: 10px 12px;
       background: rgba(13, 18, 34, 0.82);
       border: 1px solid rgba(140, 160, 210, 0.25);
       border-radius: 10px;
@@ -24,7 +24,7 @@
       user-select: none;
     }
     #hud .row { display: flex; align-items: center; gap: 8px; margin: 5px 0; }
-    #hud label { width: 52px; flex: none; color: #8fa0c4; }
+    #hud label { width: 48px; flex: none; color: #8fa0c4; }
     #hud input[type="date"], #hud select {
       flex: 1; min-width: 0;
       background: #1a2340; color: #cdd6ee;
@@ -52,6 +52,9 @@
     #hud .seg button.on {
       background: #2c3a63; color: #e8edfb;
       border-color: rgba(160, 180, 230, 0.55);
+    }
+    #hud .seg.compact button {
+      padding: 2px 3px; font-size: 10px; letter-spacing: 0;
     }
     #hud .legend { display: flex; align-items: center; gap: 6px;
       flex-wrap: wrap; font-size: 10px; color: #8fa0c4; }
@@ -124,6 +127,16 @@
       </select>
       <button id="hud-flow" class="pill on" type="button" title="Toggle airflow particles">Flow</button>
     </div>
+    <div class="row">
+      <label>Basemap</label>
+      <div class="seg compact" id="hud-basemaps">
+        <button type="button" data-basemap="hybrid" class="on">Hybrid</button>
+        <button type="button" data-basemap="satellite">Sat</button>
+        <button type="button" data-basemap="topo">Topo</button>
+        <button type="button" data-basemap="lidar">LiDAR</button>
+        <button type="button" data-basemap="relief">Relief</button>
+      </div>
+    </div>
     <div class="row" id="hud-landforms" hidden>
       <label>Mode</label>
       <div class="seg" id="hud-lf-modes">
@@ -137,8 +150,9 @@
       <span class="legend" id="hud-lf-legend-items"></span>
     </div>
     <div class="row">
-      <label for="hud-opacity">Opacity</label>
-      <input id="hud-opacity" type="range" min="0" max="1" step="0.05" value="0.85" />
+      <label for="hud-opacity" title="Overlay opacity">Opacity</label>
+      <input id="hud-opacity" type="range" min="0" max="100" step="1" value="55" />
+      <span class="time-label" id="hud-opacity-label">55%</span>
     </div>
     <div class="row">
       <button id="hud-wx-toggle" class="disclosure" type="button" aria-expanded="false">▸ Weather &amp; Wind</button>

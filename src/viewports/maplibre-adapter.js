@@ -1,5 +1,11 @@
 import { ViewportAdapter } from './adapter.js';
 import { FlowCanvas } from './flow-canvas.js';
+import { BasemapStack } from './basemap-stack.js';
+import { DEM_TILES } from './basemaps.js';
+
+// Science overlay layer ids, in canonical z-order slots (above hillshade,
+// below hybrid reference rasters).
+const OVERLAY_IDS = ['shadows', 'thermal', 'landforms'];
 
 // MapLibre GL JS viewport implementation.
 // ALL MapLibre-specific code lives in this file and nowhere else.
@@ -12,6 +18,8 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._pendingOverlay = null;
     this._canvas = null;
     this._opacities = {};
+    this._overlayOpacity = 0.55;   // global science-overlay opacity (0..1)
+    this._basemaps = null;         // BasemapStack, created on style load
     this._ready = false;
     this._flow = null;          // FlowCanvas, created on first setFlowField
     this._flowVisible = true;
@@ -27,14 +35,18 @@ export class MapLibreAdapter extends ViewportAdapter {
       ...options,
     });
     this.map.addControl(new maplibregl.NavigationControl(), 'top-right');
+    this.map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
     // Style loads async; queue patch/overlay until it is ready.
     this.map.on('load', () => {
       this._ready = true;
+      this._basemaps = new BasemapStack(this.map);
       this._addDem();
+      this._basemaps.addAll();
       if (this._hillshadeDir != null) this._applyHillshadeDir();
       if (this.patch) this._fit();
       if (this._pendingOverlay) this._drawOverlay(this._pendingOverlay);
       if (this._pendingFlow) this._applyFlow(this._pendingFlow);
+      this._reorder();
     });
   }
 
@@ -81,18 +93,41 @@ export class MapLibreAdapter extends ViewportAdapter {
         id,
         type: 'raster',
         source: id,
-        paint: { 'raster-opacity': this._opacities[id] ?? 0.75 },
+        paint: { 'raster-opacity': this._opacities[id] ?? this._overlayOpacity },
       });
     }
-    // Keep airflow particles above whatever overlay is active.
-    if (this._ready && this.map.getLayer('flow')) this.map.moveLayer('flow');
+    // Keep the canonical z-order: overlay above hillshade, flow strictly on top.
+    if (this._ready) this._reorder();
   }
 
-  setOverlayOpacity(id, opacity) {
+  setOverlayLayerOpacity(id, opacity) {
     this._opacities[id] = opacity;
     if (this._ready && this.map.getLayer(id)) {
       this.map.setPaintProperty(id, 'raster-opacity', opacity);
     }
+  }
+
+  // Global science-overlay opacity (0..1): applies to existing overlay layers
+  // and to any created later. Pure paint change — no physics recomputation.
+  setOverlayOpacity(opacity) {
+    this._overlayOpacity = Math.min(1, Math.max(0, opacity));
+    if (!this._ready) return;
+    for (const id of OVERLAY_IDS) {
+      if (this.map.getLayer(id)) {
+        this.map.setPaintProperty(id, 'raster-opacity', this._overlayOpacity);
+      }
+    }
+  }
+
+  // Switch basemap: visibility toggles only, style/terrain/flow untouched.
+  setBasemap(id) {
+    if (!this._basemaps) return;
+    this._basemaps.set(id);
+    if (this._ready) this._reorder();
+  }
+
+  _reorder() {
+    this._basemaps?.reorder(OVERLAY_IDS.filter((id) => this.map.getLayer(id)));
   }
 
   removeOverlay(id) {
@@ -107,22 +142,11 @@ export class MapLibreAdapter extends ViewportAdapter {
     if (this.map.getSource('dem')) return;
     this.map.addSource('dem', {
       type: 'raster-dem',
-      tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+      tiles: [DEM_TILES],
       encoding: 'terrarium',
       maxzoom: 14,
     });
-    this.map.addLayer({
-      id: 'hillshade',
-      type: 'hillshade',
-      source: 'dem',
-      paint: {
-        'hillshade-exaggeration': 0.55,
-        'hillshade-illumination-anchor': 'map',
-        'hillshade-shadow-color': 'rgba(8, 12, 28, 0.6)',
-        'hillshade-highlight-color': 'rgba(255, 238, 205, 0.7)',
-        'hillshade-accent-color': 'rgba(130, 150, 200, 0.4)',
-      },
-    });
+    this._basemaps.addHillshadeLayer();
     this.map.setTerrain({ source: 'dem', exaggeration: 1.0 });
   }
 
@@ -187,9 +211,9 @@ export class MapLibreAdapter extends ViewportAdapter {
     }
     // Image-source coordinates are the fixed patch bounds, set once at
     // creation; the live canvas contents update every frame. Re-assert
-    // visibility and keep the layer above overlays + terrain on re-apply.
+    // visibility and restore the canonical z-order (flow strictly on top).
     this.setFlowVisible(this._flowVisible);
-    this.map.moveLayer('flow');
+    this._reorder();
   }
 
   setFlowVisible(visible) {

@@ -110,19 +110,29 @@ export class FlowCanvas {
     ctx.globalCompositeOperation = 'destination-out';
     ctx.fillStyle = `rgba(0,0,0,${TRAIL_FADE})`;
     ctx.fillRect(0, 0, SIZE, SIZE);
-    // Additive streamline segments prev -> current.
+    // Dark halo pass first: keeps streaks legible over bright satellite
+    // timber and white topo paper, where additive color alone would wash out.
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.lineWidth = 3.6;
+    ctx.lineCap = 'round';
+    this._strokeSegments('rgba(9, 13, 26, 0.5)');
+    // Additive streamline segments prev -> current on top of the halo.
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineWidth = 1.8;
-    ctx.lineCap = 'round';
+    this._strokeSegments();
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  _strokeSegments(fixedColor = null) {
+    const { ctx, pool } = this;
     const { x, y, prevX, prevY, thermal, speed } = pool;
     for (let i = 0; i < pool.count; i++) {
-      ctx.strokeStyle = trailColor(thermal[i], speed[i]);
+      ctx.strokeStyle = fixedColor ?? trailColor(thermal[i], speed[i]);
       ctx.beginPath();
       ctx.moveTo(prevX[i] * SIZE, prevY[i] * SIZE);
       ctx.lineTo(x[i] * SIZE, y[i] * SIZE);
       ctx.stroke();
     }
-    ctx.globalCompositeOperation = 'source-over';
   }
 
   destroy() {
