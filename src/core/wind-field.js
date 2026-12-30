@@ -1,18 +1,14 @@
 // src/core/wind-field.js — coupled diurnal thermal + terrain-deflected wind.
 // Pure math only: no DOM, no MapLibre, no window. Node-testable. O(W·H).
 //
-// Grid orientation (matches shadow-cast.js / landforms.js):
-//   row y = 0 is NORTH, y grows SOUTH; column x = 0 is WEST, x grows EAST.
-//   vx = east component (m/s), vy = SOUTH component (m/s).
-// Meteorological convention: windFromDeg is the compass direction the wind
-// blows FROM (0 = N blowing S, 270 = W blowing E). Vector =
-//   [-sin(fromRad), -cos(fromRad)] in (east, north)
-// which in grid coords is vx = -sin(fromRad), vy = +cos(fromRad):
-//   270° -> +vx (eastward), 0° -> +vy (southward, i.e. -vy north-positive).
+// Grid orientation (matches shadow-cast.js / landforms.js): row y = 0 is
+// NORTH, y grows SOUTH; column x = 0 is WEST, x grows EAST. vx = east m/s,
+// vy = SOUTH m/s.
+// Meteorological convention: windFromDeg is the direction the wind blows FROM
+// (0 = N blowing S, 270 = W blowing E); grid vector = [-sin, +cos] (east, south).
 //
-// Inputs: a TerrainPatch plus { sun?, shadow?, landforms?, weather?, date? }.
-// Precomputed shadow/landforms are reused when supplied (time/weather scrubs
-// never recompute geometry); otherwise they are computed lazily here.
+// Inputs: TerrainPatch plus { sun?, shadow?, landforms?, weather?, date? };
+// precomputed shadow/landforms are reused when supplied, else computed lazily.
 
 import { sunPosition } from './sun-ephemeris.js';
 import { computeShadowMask } from './shadow-cast.js';
@@ -29,9 +25,11 @@ export const DEFAULT_WEATHER = {
 };
 
 const DEG = Math.PI / 180;
-const SUNLIT_GAIN = 1.75;      // insolation*solarFactor -> drive scale
-const SHADED_DAY = -0.25;      // mild cool drainage bias in daytime shade
-const NIGHT_KAT = -0.85;       // clear-night radiative katabatic drive
+const SUNLIT_GAIN = 2.3;       // insolation*solarFactor -> drive scale
+const SHADED_DAY = -0.30;      // cool drainage bias in daytime shade
+const NIGHT_KAT = -0.70;       // clear-night radiative katabatic drive
+const KAT_POOL = 0.8;          // cold-air pooling: drainage bottoms darkest
+const TWILIGHT_DEG = 8;        // ±deg: night drainage blends into dawn here
 const FOG_SPREAD_C = 2.0;      // valley-fog lid: temp-dewpoint threshold
 const FOG_WIND_MS = 3.5;       // valley-fog lid: calm threshold
 const FOG_RSP = 0.25;          // valley-fog lid: valley-bottom rsp cutoff
@@ -45,6 +43,10 @@ const LEE_MAX_CUT = 0.6;       // max synoptic attenuation on steep lee faces
 const TANGENT_LO = 18;         // deg: tangent projection begins
 const TANGENT_HI = 35;         // deg: tangent projection complete
 const STALL_EPS = 0.02;        // m/s: radial-flow sign epsilon for stats
+
+// Thermal–synoptic coupling: full drive ~ms on steep slope; light synoptic air
+// (< calmMs) intact, storms to floor. ms < light-breeze speed: drift reads downwind.
+export const THERMAL_COUPLING = { ms: 1.6, calmMs: 4.0, washMs: 9.0, floor: 0.25 };
 
 function patchCenter(bounds) {
   let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
@@ -77,38 +79,54 @@ export function resolveWeather(weather) {
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
-// Thermal drive per pixel, in [-1, +1]. Positive = anabatic upslope,
-// negative = katabatic downslope / rain downdraft.
-function thermalDriveAt(i, sun, shadow, lf, w) {
+// Soft knee: compresses the extremes smoothly so ±1 never pins a flat plate.
+const softLim = (d) => {
+  const k = 0.015;
+  if (d > 0.97) return 0.97 + k * Math.tanh((d - 0.97) / k);
+  if (d < -0.97) return -0.97 - k * Math.tanh((-d - 0.97) / k);
+  return d;
+};
+
+// Cold-air pooling: drainage bottoms strengthen, ridges weaken — no flat plates.
+const katPool = (rsp) => 1 + KAT_POOL * (0.5 - rsp);
+const smoothstep = (k) => k * k * (3 - 2 * k);
+
+// Daytime drive: sunlit insolation or pooled shaded drainage; fog damps.
+function dayDriveAt(i, sun, shadow, lf, w) {
+  const solarFactor = 1 - 0.85 * Math.pow(w.cloudCover, 1.5);
+  // Sun exposure rises quickly off the horizon (power curve) so first-lit facets read warm.
+  const ramp = Math.pow(clamp01(sun.altitudeDeg / TWILIGHT_DEG), 0.55);
   let drive;
-  if (sun.altitudeDeg > 0) {
-    const solarFactor = 1 - 0.85 * Math.pow(w.cloudCover, 1.5);
-    if (shadow.lit[i] > 0) {
-      drive = Math.min(1, shadow.insolation[i] * solarFactor * SUNLIT_GAIN);
-    } else {
-      // Shaded daytime pixels drain gently downhill (staggered switch).
-      drive = SHADED_DAY * (1 - 0.5 * w.cloudCover);
-    }
-    // Valley fog lid: damp daytime upslope in the valley bottom while upper
-    // ridges (rsp >= 0.25) keep heating normally.
-    if (
-      drive > 0 && w.tempC - w.dewpointC <= FOG_SPREAD_C &&
-      w.windSpeedMs < FOG_WIND_MS && lf.rsp[i] < FOG_RSP
-    ) {
-      drive *= FOG_DAMP;
-    }
+  if (shadow.lit[i] > 0) {
+    const raw = shadow.insolation[i] * solarFactor * SUNLIT_GAIN * ramp;
+    drive = raw / (1 + 0.42 * raw);
   } else {
-    // Clear nights drive crisp downslope drainage; overcast traps longwave IR
-    // and weakens drainage by ~70%.
-    drive = NIGHT_KAT * (1 - 0.70 * w.cloudCover);
+    drive = SHADED_DAY * (1 - 0.5 * w.cloudCover) * katPool(lf.rsp[i]);
   }
-  // Rain downdraft: suppress positive upslope, inject evaporative negative.
-  if (w.precipMmHr > RAIN_MIN) {
+  if (drive > 0 && w.tempC - w.dewpointC <= FOG_SPREAD_C &&
+      w.windSpeedMs < FOG_WIND_MS && lf.rsp[i] < FOG_RSP) {
+    drive *= FOG_DAMP;
+  }
+  return drive;
+}
+
+// Thermal drive per pixel, [-1, +1]: night drainage blends into the daytime
+// field across the ±TWILIGHT_DEG twilight band — the gradual dawn.
+function thermalDriveAt(i, sun, shadow, lf, w) {
+  const night = NIGHT_KAT * (1 - 0.70 * w.cloudCover) * katPool(lf.rsp[i]);
+  const alt = sun.altitudeDeg;
+  let drive = night;
+  if (alt > -TWILIGHT_DEG) {
+    const day = dayDriveAt(i, sun, shadow, lf, w);
+    const k = alt > TWILIGHT_DEG ? 1 : smoothstep((alt + TWILIGHT_DEG) / (2 * TWILIGHT_DEG));
+    drive = night + (day - night) * k;
+  }
+  if (w.precipMmHr > RAIN_MIN) { // rain downdraft: suppress upslope, inject chill
     const rain = Math.min(1, w.precipMmHr / 5);
     if (drive > 0) drive *= 1 - rain;
     drive -= RAIN_INJECT * rain;
   }
-  return drive < -1 ? -1 : drive > 1 ? 1 : drive;
+  return softLim(drive);
 }
 
 export function computeWindField(patch, env = {}) {
@@ -121,14 +139,16 @@ export function computeWindField(patch, env = {}) {
   const lf = env.landforms ?? analyzeLandforms(patch);
   const { slopeDeg, aspectDeg, rsp, tpiBroad, classes } = lf;
 
-  // Smoothed elevation gradient for draw channelization (cold air drains
-  // lengthwise down creeks instead of colliding into the channel centerline).
+  // Smoothed gradient for draw channelization: cold air drains down creeks.
   const rDraw = Math.max(1, Math.round(DRAW_RADIUS_M / mpp));
   const smooth = boxMean(elevation, width, height, rDraw);
 
   const fromRad = w.windFromDeg * DEG;
-  const synX = -Math.sin(fromRad);   // east
-  const synY = Math.cos(fromRad);    // south (grid)
+  const synX = -Math.sin(fromRad), synY = Math.cos(fromRad); // east, south
+
+  // Light air leaves thermals intact; strong synoptic wind mixes them out.
+  const wash = smoothstep(clamp01((w.windSpeedMs - THERMAL_COUPLING.calmMs) / (THERMAL_COUPLING.washMs - THERMAL_COUPLING.calmMs)));
+  const thermScale = 1 - (1 - THERMAL_COUPLING.floor) * wash;
 
   const vx = new Float32Array(n);
   const vy = new Float32Array(n);
@@ -145,16 +165,12 @@ export function computeWindField(patch, env = {}) {
       // Uphill unit vector from aspect (aspect = downhill compass direction).
       const a = aspectDeg[i];
       let ux = 0, uy = 0;
-      if (a >= 0) {
-        const ar = a * DEG;
-        ux = -Math.sin(ar);
-        uy = Math.cos(ar);
-      }
+      if (a >= 0) { const ar = a * DEG; ux = -Math.sin(ar); uy = Math.cos(ar); }
       const slopeSin = Math.sin(slopeDeg[i] * DEG);
 
       // Slope-coupled thermal vector: positive drive pushes upslope.
-      let tvx = ux * slopeSin * drive;
-      let tvy = uy * slopeSin * drive;
+      let tvx = ux * slopeSin * drive * THERMAL_COUPLING.ms * thermScale;
+      let tvy = uy * slopeSin * drive * THERMAL_COUPLING.ms * thermScale;
 
       // Draw channelization during katabatic drainage on DRAW pixels.
       if (drive < 0 && classes[i] === LANDFORM.DRAW) {
@@ -180,16 +196,12 @@ export function computeWindField(patch, env = {}) {
       let sx = synX, sy = synY;
       if (slopeDeg[i] > TANGENT_LO) {
         // Project onto the slope tangent plane so flow wraps around spurs.
-        // Surface normal (east, north, up) ∝ (-dE/dx, +dE/dy_south, 1);
-        // uphill horizontal dir is (ux, -uy) in (east, north), gradient
-        // magnitude tan(slope), so normal ∝ (-ux·tan, uy·tan, 1).
         const tanS = Math.tan(slopeDeg[i] * DEG);
         const nx = -ux * tanS, ny = uy * tanS;
         const inv = 1 / Math.sqrt(nx * nx + ny * ny + 1);
         const dot = (sx * nx + (-sy) * ny) * inv; // wind is horizontal
         const t = clamp01((slopeDeg[i] - TANGENT_LO) / (TANGENT_HI - TANGENT_LO));
-        const veT = sx - dot * nx * inv;   // tangent component (east)
-        const vnT = -sy - dot * ny * inv;  // tangent component (north)
+        const veT = sx - dot * nx * inv, vnT = -sy - dot * ny * inv; // tangent
         sx += (veT - sx) * t;
         sy += (-vnT - sy) * t;             // back to grid (south-positive)
       }
@@ -224,8 +236,7 @@ export function computeWindField(patch, env = {}) {
     }
   }
 
-  const computeMs =
-    (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+  const computeMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
   return {
     width, height, metersPerPixel: mpp, vx, vy, speed, thermalDrive,
     stats: {

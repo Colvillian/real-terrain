@@ -4,7 +4,7 @@ import { makeTerrainPatch } from '../core/terrain.js';
 import { synthElevation } from '../core/terrain.js';
 import { analyzeLandforms, LANDFORM } from '../core/landforms.js';
 import { computeShadowMask } from '../core/shadow-cast.js';
-import { computeWindField, DEFAULT_WEATHER } from './wind-field.js';
+import { computeWindField, DEFAULT_WEATHER, THERMAL_COUPLING } from './wind-field.js';
 
 // A plane rising to the NORTH: uphill = north, surface faces the southern sun.
 // Elevation 2 m per pixel row (y grows south), mpp = 10.
@@ -141,6 +141,82 @@ test('precomputed shadow/landforms are reused and match lazy computation', () =>
   assert.deepEqual(a.vx, b.vx);
   assert.deepEqual(a.vy, b.vy);
   assert.deepEqual(a.thermalDrive, b.thermalDrive);
+});
+
+test('night drainage pools in valley bottoms instead of flat-plating', () => {
+  const f = computeWindField(plane, { sun: NIGHT_SUN, weather: { cloudCover: 0.05, windSpeedMs: 0 } });
+  const lf = analyzeLandforms(plane);
+  let lowSum = 0, lowN = 0, hiSum = 0, hiN = 0;
+  const distinct = new Set();
+  for (let i = 0; i < lf.rsp.length; i++) {
+    distinct.add(f.thermalDrive[i].toFixed(3));
+    if (lf.rsp[i] < 0.5) { lowSum += f.thermalDrive[i]; lowN++; }
+    else { hiSum += f.thermalDrive[i]; hiN++; }
+  }
+  assert.ok(lowN > 0 && hiN > 0, 'patch spans both pooling regimes');
+  assert.ok(lowSum / lowN < hiSum / hiN, 'valley bottoms drain harder than ridges');
+  assert.ok(distinct.size > 8, `night field gradients (got ${distinct.size} distinct drives)`);
+});
+
+test('night has two distinct shades: drainage bottoms darkest', () => {
+  const f = computeWindField(plane, { sun: NIGHT_SUN, weather: { cloudCover: 0.05, windSpeedMs: 0 } });
+  const lf = analyzeLandforms(plane);
+  let loSum = 0, loN = 0, hiSum = 0, hiN = 0;
+  for (let i = 0; i < lf.rsp.length; i++) {
+    if (lf.rsp[i] < 0.25) { loSum += f.thermalDrive[i]; loN++; }
+    else if (lf.rsp[i] >= 0.75) { hiSum += f.thermalDrive[i]; hiN++; }
+  }
+  assert.ok(loN > 0 && hiN > 0, 'patch spans bottom and upper slopes');
+  const lo = loSum / loN, hi = hiSum / hiN;
+  assert.ok(lo < -0.75, `drainage bottoms reach the darkest shade (got ${lo})`);
+  assert.ok(lo < hi - 0.25, `bottoms ${lo} clearly darker than slopes ${hi}`);
+});
+
+test('night drains gradually into dawn across the twilight band', () => {
+  const atAlt = (alt) => computeWindField(plane, {
+    sun: {
+      altitudeDeg: alt, azimuthDeg: 180,
+      vector: [0, -Math.cos(alt * Math.PI / 180), Math.sin(alt * Math.PI / 180)],
+    },
+    weather: { cloudCover: 0.05, windSpeedMs: 0 },
+  });
+  // Sweep in 1° steps across the ±8° twilight band. A light switch would jump
+  // the full range in a single degree; a gradual dawn spreads the warming over
+  // many small steps, so no one degree may carry more than half the range.
+  const alts = [];
+  for (let a = -8; a <= 8; a++) alts.push(a);
+  const means = alts.map((alt) => meanDrive(atAlt(alt)));
+  for (let s = 1; s < means.length; s++) {
+    assert.ok(means[s] >= means[s - 1], `dawn step ${s} never cools: ${means[s - 1]} -> ${means[s]}`);
+  }
+  const range = means[means.length - 1] - means[0];
+  for (let s = 1; s < means.length; s++) {
+    assert.ok(means[s] - means[s - 1] < 0.5 * range, `dawn step ${s} is not a light switch`);
+  }
+  assert.ok(means[0] < -0.5, 'band starts in full night drainage');
+  assert.ok(means[means.length - 1] > -0.3, 'band ends in dawn shade, warmer than night');
+});
+
+test('light wind keeps thermals alive; storm wind washes them to the floor', () => {
+  const MPH = 0.44704;
+  const C = 16 * 32 + 16; // interior pixel: NONE class, unit synoptic exposure
+  // Wind from the south blows upslope the north-rising plane; at the interior
+  // pixel the northward (−vy) component is exactly thermal + wind push.
+  const south = (s) => computeWindField(plane, {
+    sun: SOUTH_SUN, weather: { cloudCover: 0.05, windSpeedMs: s, windFromDeg: 180 },
+  });
+  const T = -south(0).vy[C]; // thermal alone, full strength
+  assert.ok(T > 0.3, `thermals exist in calm air (${T})`);
+  // A 6 mph breeze is below the calm threshold: the thermal survives intact.
+  const breeze = -south(6 * MPH).vy[C];
+  assert.ok(Math.abs(breeze - (T + 6 * MPH)) < 1e-3,
+    `breeze keeps the full thermal (${breeze} vs ${T + 6 * MPH})`);
+  // A 20 mph storm keeps only the coupling floor fraction of the thermal.
+  const storm = -south(20 * MPH).vy[C];
+  assert.ok(Math.abs(storm - (THERMAL_COUPLING.floor * T + 20 * MPH)) < 0.01,
+    `storm washes thermals to the floor (${storm})`);
+  // The scalar drive field is wind-independent.
+  assert.deepEqual(south(0).thermalDrive, south(20 * MPH).thermalDrive);
 });
 
 test('DEFAULT_WEATHER exposes the documented SI defaults', () => {

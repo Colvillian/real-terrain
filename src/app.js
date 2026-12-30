@@ -4,18 +4,18 @@
 
 import { MapLibreAdapter } from './viewports/maplibre-adapter.js';
 import { makeTerrainPatch, synthElevation } from './core/terrain.js';
-import { sunPosition } from './core/sun-ephemeris.js';
-import { computeShadowMask } from './core/shadow-cast.js';
-import { computeWindField } from './core/wind-field.js';
+import { makeFieldSolver } from './app-field.js';
 import { register, run } from './plugins/registry.js';
 import { shadowsPlugin } from './plugins/shadows.js';
-import { getLandformAnalysis } from './plugins/landforms.js';
+import { thermalPlugin } from './plugins/thermal.js';
 import { loadDem } from './data/dem-loader.js';
 import { boundsToCorners } from './data/terrarium.js';
 import { SunCompass } from './hud/sun-compass.js';
 import { Playback, nextSlot } from './hud/playback.js';
 import { wireWeather, MPH } from './hud/weather.js';
 import { wireBasemapControls } from './hud/basemap.js';
+import { wireWashControls } from './hud/wash.js';
+import { wireDensity } from './hud/density.js';
 
 // Real mountain test box (Kettle Crest / NE WA). Easy to swap.
 export const DEFAULT_BOUNDS = { west: -118.42, south: 48.62, east: -118.32, north: 48.69 };
@@ -53,12 +53,12 @@ const viewport = new MapLibreAdapter(document.getElementById('map'), {
 viewport.setTerrainPatch(patch);
 
 register({ id: 'shadows', run: shadowsPlugin });
+register({ id: 'thermal', run: thermalPlugin });
 
-// --- Layer state: two independent toggles. Startup defaults: Shadows On and
-// Flow On so the view opens cleanly on the curved swimming wind particles.
-// Shadows gates the shadow wash + its opacity row; Flow is a pure viewport
-// visibility toggle over the wind-field solve.
-const layers = { shadows: true, flow: true };
+// --- Layer state: Shadows/Heat are mutually exclusive ground-wash modes;
+// Flow is an independent visibility toggle. Defaults: Shadows On, Heat Off.
+const layers = { shadows: true, heat: false, flow: true };
+const activeWash = () => (layers.shadows ? 'shadows' : layers.heat ? 'thermal' : null);
 
 // --- Weather state (SI internally; HUD converts) -----------------------------
 const weather = {
@@ -75,10 +75,14 @@ const hud = {
   timeLabel: document.getElementById('hud-time-label'),
   play: document.getElementById('hud-play'),
   shadows: document.getElementById('hud-shadows'),
+  heat: document.getElementById('hud-heat'),
+  heatLegend: document.getElementById('hud-heat-legend'),
   flow: document.getElementById('hud-flow'),
   opacityRow: document.getElementById('hud-opacity-row'),
   opacity: document.getElementById('hud-opacity'),
   opacityLabel: document.getElementById('hud-opacity-label'),
+  density: document.getElementById('hud-density'),
+  densityLabel: document.getElementById('hud-density-label'),
   basemaps: document.getElementById('hud-basemaps'),
   localTime: document.getElementById('hud-local-time'),
   az: document.getElementById('hud-az'),
@@ -119,45 +123,37 @@ function buildDate() {
   return new Date(y, m - 1, d, Math.floor(slot / 4), (slot % 4) * 15, 0, 0);
 }
 
-// Wind field for the particle layer. Shadow is cached per sun
-// position and landforms come from the shared WeakMap cache, so weather/slider
-// scrubs only re-run the cheap O(W·H) solve — never the geometry analyses.
-let shadowCache = { key: '', shadow: null };
-function flowField(date) {
-  const sun = sunPosition(date, CENTER.lat, CENTER.lon);
-  const key = `${sun.azimuthDeg.toFixed(2)},${sun.altitudeDeg.toFixed(2)}`;
-  if (shadowCache.key !== key) {
-    shadowCache = { key, shadow: computeShadowMask(patch, sun.vector) };
-  }
-  return computeWindField(patch, {
-    sun,
-    shadow: shadowCache.shadow,
-    landforms: getLandformAnalysis(patch).analysis,
-    weather,
-    date,
-  });
-}
+// Sun + shadow mask and the wind-field solve live in app-field.js: shadow is
+// cached per sun position, landforms come from the shared WeakMap cache, so
+// weather/slider scrubs only re-run the cheap O(W·H) solve — never geometry.
+const { sunAndShadow, flowField } = makeFieldSolver(patch, CENTER);
 
 function render() {
   const date = buildDate();
   const t0 = performance.now();
-  // Shadow wash: only while the Shadows pill is On.
-  const out = layers.shadows ? run('shadows', patch, { date, weather }) : null;
-  const ms = performance.now() - t0;
-
-  if (out) {
-    viewport.setOverlayTexture('shadows', patch.bounds, out.overlayRGBA);
+  const { sun, shadow } = sunAndShadow(date);
+  // Ground wash: Shadows and Heat are mutually exclusive — exactly one raster
+  // layer lives at a time, swapped within the same frame (no blank flicker).
+  if (layers.shadows) {
+    viewport.setOverlayTexture('shadows', patch.bounds, run('shadows', patch, { date, weather }).overlayRGBA);
+    viewport.removeOverlay('thermal');
+  } else if (layers.heat) {
+    viewport.setOverlayTexture('thermal', patch.bounds, run('thermal', patch, { date, weather, sun, shadow }).overlayRGBA);
+    viewport.removeOverlay('shadows');
   } else {
     viewport.removeOverlay('shadows');
+    viewport.removeOverlay('thermal');
   }
+  const wash = activeWash();
+  if (wash) viewport.setOverlayLayerOpacity(wash, Number(hud.opacity.value) / 100);
+  const ms = performance.now() - t0;
 
   // One wind-field solve drives the particle ribbons.
-  const field = flowField(date);
+  const field = flowField(date, { sun, shadow, weather });
   viewport.setFlowField(field, patch.bounds);
 
   const label = fmtSlot(Number(hud.time.value));
   hud.timeLabel.textContent = label;
-  const sun = sunPosition(date, CENTER.lat, CENTER.lon);
   hud.localTime.textContent = label;
   hud.az.textContent = sun.azimuthDeg.toFixed(1);
   hud.el.textContent = sun.altitudeDeg.toFixed(1);
@@ -181,12 +177,6 @@ function schedule() {
 for (const el of [hud.date, hud.time]) {
   el.addEventListener('input', schedule);
 }
-// Shadow opacity: scoped to the shadows overlay — instantaneous paint change,
-// no physics recomputation.
-hud.opacity.addEventListener('input', () => {
-  hud.opacityLabel.textContent = `${hud.opacity.value}%`;
-  viewport.setOverlayLayerOpacity('shadows', Number(hud.opacity.value) / 100);
-});
 // Manual slider drag stops ONLY the clock; particles keep flowing.
 hud.time.addEventListener('input', () => playback.stop());
 
@@ -206,22 +196,20 @@ const playback = new Playback({
 
 wireWeather(hud, weather, { patch, getDate: buildDate, schedule });
 
-// Layer pills: independent toggles. Shadows also gates its opacity row.
-function setPill(btn, on) {
-  btn.classList.toggle('on', on);
-  btn.setAttribute('aria-pressed', String(on));
-}
-hud.shadows.addEventListener('click', () => {
-  layers.shadows = !layers.shadows;
-  setPill(hud.shadows, layers.shadows);
-  hud.opacityRow.hidden = !layers.shadows;
-  render();
+// Ground-wash pills, shared opacity slider, and Heat micro-legend live in
+// src/hud/wash.js. Shadows/Heat are mutually exclusive; Flow is independent.
+wireWashControls(hud, layers, {
+  onWash: render,
+  onFlow: (on) => viewport.setFlowVisible(on),
+  onOpacity: () => {
+    const wash = activeWash();
+    if (wash) viewport.setOverlayLayerOpacity(wash, Number(hud.opacity.value) / 100);
+  },
 });
-hud.flow.addEventListener('click', () => {
-  layers.flow = !layers.flow;
-  setPill(hud.flow, layers.flow);
-  viewport.setFlowVisible(layers.flow);
-});
+
+// Flow density slider: 0.5×–2.0× of the 550-particle baseline, applied
+// instantly against the pre-allocated pool (src/hud/density.js).
+wireDensity(hud, { onChange: (d) => viewport.setFlowDensity(d) });
 
 // Compact panel collapse: everything but the header row hides.
 hud.collapse.addEventListener('click', () => {
@@ -234,12 +222,13 @@ hud.collapse.addEventListener('click', () => {
 // 3D terrain and wind particles never flicker or stall on switch.
 wireBasemapControls(hud.basemaps, (id) => viewport.setBasemap(id));
 
-// Align weather + shadow opacity with the initial slider values, then first
+// Align weather + wash opacity with the initial slider values, then first
 // render. The slider is the source of truth: setOverlayLayerOpacity records
-// the per-layer opacity before the style is ready, so the first shadow wash
-// paints at the slider's default instead of the adapter's global fallback.
+// the per-layer opacity before the style is ready, so the first wash paints
+// at the slider's default instead of the adapter's global fallback.
 weather.windSpeedMs = Number(hud.wind.value) * MPH;
-viewport.setOverlayLayerOpacity('shadows', Number(hud.opacity.value) / 100);
+const wash0 = activeWash();
+if (wash0) viewport.setOverlayLayerOpacity(wash0, Number(hud.opacity.value) / 100);
 render();
 window.addEventListener('resize', () => viewport.resize());
 

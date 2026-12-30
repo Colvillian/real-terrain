@@ -151,11 +151,11 @@ test('trail records on a cadence, not every step', () => {
   for (let s = 0; s < 8; s++) {
     stepParticles(pool, field, 1 / 60, { speedScale: 1, trailEvery: 3 });
   }
-  // Steps 3, 6 and 9 recorded: spawn + 3 = 4 trail points.
-  assert.equal(pool.trailCount[0], 4);
+  // Steps 3, 6 and 9 recorded; the ring caps at TRAIL = 3 points.
+  assert.equal(pool.trailCount[0], TRAIL);
   const out = new Float32Array(TRAIL * 2);
   const n = readTrail(pool, 0, out);
-  assert.equal(n, 4);
+  assert.equal(n, TRAIL);
   // Newest recorded point is the position after step 9, not the live position.
   const expected = x0 + (9 * (1 / 60) * 1) / (10 * 63);
   assert.ok(Math.abs(out[(n - 1) * 2] - expected) < 1e-6);
