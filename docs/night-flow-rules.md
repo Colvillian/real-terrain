@@ -106,5 +106,8 @@ differs between runs). The thermal plugin threads `dtSec` through to
 ## 10. Scene reproduction recipe
 Terrarium z12 tiles over the bounds above, stitched at 512; date
 2026-10-15 20:00 local; weather `{ windSpeedMs: mph·0.44704, windFromDeg:
-165, cloudCover: 0 }`. Diag scripts live in the session temp folder
-(`diag-3mph.mjs`, `diag-transient.mjs`, `diag-bottom-wind.mjs`).
+165, cloudCover: 0 }`. Diag scripts live in `tools/diag/`:
+`diag-3mph.mjs` (draw/open traces + field stats), `diag-transient.mjs`
+(the lift→re-hold cycle), `diag-bottom-wind.mjs` (ridge-vs-bottom wind and
+lee fraction). Run with `node tools/diag/<script>.mjs`; each resets the
+cold pool between solves so numbers are reproducible.
