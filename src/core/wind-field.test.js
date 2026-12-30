@@ -143,6 +143,21 @@ test('precomputed shadow/landforms are reused and match lazy computation', () =>
   assert.deepEqual(a.thermalDrive, b.thermalDrive);
 });
 
+test('night drainage pools in valley bottoms instead of flat-plating', () => {
+  const f = computeWindField(plane, { sun: NIGHT_SUN, weather: { cloudCover: 0.05, windSpeedMs: 0 } });
+  const lf = analyzeLandforms(plane);
+  let lowSum = 0, lowN = 0, hiSum = 0, hiN = 0;
+  const distinct = new Set();
+  for (let i = 0; i < lf.rsp.length; i++) {
+    distinct.add(f.thermalDrive[i].toFixed(3));
+    if (lf.rsp[i] < 0.5) { lowSum += f.thermalDrive[i]; lowN++; }
+    else { hiSum += f.thermalDrive[i]; hiN++; }
+  }
+  assert.ok(lowN > 0 && hiN > 0, 'patch spans both pooling regimes');
+  assert.ok(lowSum / lowN < hiSum / hiN, 'valley bottoms drain harder than ridges');
+  assert.ok(distinct.size > 8, `night field gradients (got ${distinct.size} distinct drives)`);
+});
+
 test('DEFAULT_WEATHER exposes the documented SI defaults', () => {
   assert.equal(DEFAULT_WEATHER.windSpeedMs, 3.0);
   assert.equal(DEFAULT_WEATHER.windFromDeg, 270);

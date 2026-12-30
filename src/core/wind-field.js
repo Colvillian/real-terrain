@@ -32,6 +32,7 @@ const DEG = Math.PI / 180;
 const SUNLIT_GAIN = 1.75;      // insolation*solarFactor -> drive scale
 const SHADED_DAY = -0.25;      // mild cool drainage bias in daytime shade
 const NIGHT_KAT = -0.85;       // clear-night radiative katabatic drive
+const KAT_POOL = 0.5;          // cold-air pooling: valley draws strengthen drainage
 const FOG_SPREAD_C = 2.0;      // valley-fog lid: temp-dewpoint threshold
 const FOG_WIND_MS = 3.5;       // valley-fog lid: calm threshold
 const FOG_RSP = 0.25;          // valley-fog lid: valley-bottom rsp cutoff
@@ -77,6 +78,10 @@ export function resolveWeather(weather) {
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
+// Cold-air pooling: katabatic drive strengthens in valley bottoms (low rsp)
+// and weakens toward ridges, so the wash gradients instead of flat-plating.
+const katPool = (rsp) => 1 + KAT_POOL * (0.5 - rsp);
+
 // Thermal drive per pixel, in [-1, +1]. Positive = anabatic upslope,
 // negative = katabatic downslope / rain downdraft.
 function thermalDriveAt(i, sun, shadow, lf, w) {
@@ -90,8 +95,9 @@ function thermalDriveAt(i, sun, shadow, lf, w) {
       // continuously into burnt orange instead of banding.
       drive = raw / (1 + 0.42 * raw);
     } else {
-      // Shaded daytime pixels drain gently downhill (staggered switch).
-      drive = SHADED_DAY * (1 - 0.5 * w.cloudCover);
+      // Shaded daytime pixels drain gently downhill (staggered switch),
+      // pooling like night drainage in valley bottoms.
+      drive = SHADED_DAY * (1 - 0.5 * w.cloudCover) * katPool(lf.rsp[i]);
     }
     // Valley fog lid: damp daytime upslope in the valley bottom while upper
     // ridges (rsp >= 0.25) keep heating normally.
@@ -104,7 +110,7 @@ function thermalDriveAt(i, sun, shadow, lf, w) {
   } else {
     // Clear nights drive crisp downslope drainage; overcast traps longwave IR
     // and weakens drainage by ~70%.
-    drive = NIGHT_KAT * (1 - 0.70 * w.cloudCover);
+    drive = NIGHT_KAT * (1 - 0.70 * w.cloudCover) * katPool(lf.rsp[i]);
   }
   // Rain downdraft: suppress positive upslope, inject evaporative negative.
   if (w.precipMmHr > RAIN_MIN) {
