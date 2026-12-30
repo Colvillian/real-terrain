@@ -5,6 +5,7 @@ import { synthElevation } from '../core/terrain.js';
 import { analyzeLandforms, LANDFORM } from '../core/landforms.js';
 import { computeShadowMask } from '../core/shadow-cast.js';
 import { computeWindField, DEFAULT_WEATHER, THERMAL_COUPLING } from './wind-field.js';
+import { resetColdPool } from './cold-pool.js';
 
 // A plane rising to the NORTH: uphill = north, surface faces the southern sun.
 // Elevation 2 m per pixel row (y grows south), mpp = 10.
@@ -313,6 +314,40 @@ test('wind crossing a thermal barrier sheds swirl; flat ground stays smooth', ()
   }
   assert.ok(ridgeMax > 0.005, `ridge crossing sheds swirl (${ridgeMax})`);
   assert.ok(flatMax < 1e-6, `flat ground stays smooth (${flatMax})`);
+});
+
+test('cold pool makes the wind lift brief: shear erodes bottom drainage, calm re-holds it', () => {
+  // North-south valley with a flat floor (|x-24| <= 6) and a slight
+  // along-valley gradient so the floor drains south. The transient: a fresh
+  // pool drains at full strength; sustained shear erodes it so the drainage
+  // weakens (the wind's brief lift); calm rebuilds it and re-holds the bottom.
+  const valley = makeTerrainPatch({
+    bounds: [[-1, -1], [1, -1], [1, 1], [-1, 1]],
+    width: 48, height: 48, metersPerPixel: 10,
+    elevation: (() => {
+      const e = new Float32Array(48 * 48);
+      for (let y = 0; y < 48; y++) for (let x = 0; x < 48; x++) {
+        const d = Math.max(0, Math.abs(x - 24) - 6) / 6;
+        e[y * 48 + x] = 300 - 120 * Math.exp(-(d * d)) - 0.5 * y;
+      }
+      return e;
+    })(),
+  });
+  const bottom = 24 * 48 + 24; // flat canyon floor, mid-canyon
+  const calm = { windSpeedMs: 0, windFromDeg: 180, cloudCover: 0 };
+  const shear = { windSpeedMs: 4, windFromDeg: 180, cloudCover: 0 };
+  const drain = (f) => Math.hypot(f.vx[bottom], f.vy[bottom]);
+
+  resetColdPool();
+  const dFull = drain(computeWindField(valley, { sun: NIGHT_SUN, weather: calm, dtSec: 0 }));
+  assert.ok(dFull > 0.2, `fresh pool drains the floor briskly (${dFull})`);
+
+  computeWindField(valley, { sun: NIGHT_SUN, weather: shear, dtSec: 2 });
+  const dHeld = drain(computeWindField(valley, { sun: NIGHT_SUN, weather: calm, dtSec: 0 }));
+  assert.ok(dHeld < dFull * 0.8, `shear erodes the bottom drainage (${dHeld} vs ${dFull})`);
+
+  const dRebuilt = drain(computeWindField(valley, { sun: NIGHT_SUN, weather: calm, dtSec: 4 }));
+  assert.ok(dRebuilt > dHeld * 1.2, `calm re-holds the bottom (${dRebuilt} vs ${dHeld})`);
 });
 
 test('DEFAULT_WEATHER exposes the documented SI defaults', () => {

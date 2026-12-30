@@ -151,7 +151,7 @@ function colorize(thermalDrive, out) {
   }
 }
 
-export function thermalPlugin(patch, { date, weather, shadow, sun } = {}) {
+export function thermalPlugin(patch, { date, weather, shadow, sun, dtSec } = {}) {
   const { width, height } = patch;
   const sunResolved = resolveSun(patch, { date, weather, sun });
   const wasCached = landformCache.has(patch);
@@ -164,6 +164,7 @@ export function thermalPlugin(patch, { date, weather, shadow, sun } = {}) {
     landforms: lfEntry.analysis,
     weather,
     date,
+    dtSec,
   });
 
   const overlayRGBA = new Uint8ClampedArray(width * height * 4);

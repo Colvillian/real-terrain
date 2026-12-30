@@ -14,6 +14,7 @@ import { sunPosition } from './sun-ephemeris.js';
 import { computeShadowMask } from './shadow-cast.js';
 import { analyzeLandforms, LANDFORM } from './landforms.js';
 import { boxMean } from './grid-filters.js';
+import { stepColdPool, POOL_HOLD } from './cold-pool.js';
 
 export const DEFAULT_WEATHER = {
   windSpeedMs: 3.0,
@@ -55,6 +56,11 @@ const STALL_EPS = 0.02;        // m/s: radial-flow sign epsilon for stats
 // leaves thermals intact; a prevailing breeze starts to overtake them; storms
 // wash to the floor. ms < light-breeze speed: drift reads downwind.
 export const THERMAL_COUPLING = { ms: 1.6, katMs: 3.0, calmMs: 2.5, washMs: 9.0, floor: 0.25 };
+
+// Wall-clock dt tracking for the cold-pool transient: the solver steps the
+// pool once per call by the elapsed real time (clamped), or by env.dtSec
+// when the caller supplies one (tests, fast-forward).
+let lastSolveMs = 0;
 
 function patchCenter(bounds) {
   let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
@@ -147,6 +153,18 @@ export function computeWindField(patch, env = {}) {
   const lf = env.landforms ?? analyzeLandforms(patch);
   const { slopeDeg, aspectDeg, rsp, tpiBroad, classes } = lf;
 
+  // Cold-pool transient: step the stateful pool by the elapsed real time
+  // (or caller-supplied dtSec), then the pool depth scales the drainage
+  // wind and holds the synoptic wind down over pooled bottoms.
+  const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const dtSec = typeof env.dtSec === 'number' && env.dtSec >= 0
+    ? env.dtSec
+    : Math.min(0.5, Math.max(0, (nowMs - lastSolveMs) / 1000));
+  lastSolveMs = nowMs;
+  const driveArr = new Float32Array(n);
+  for (let i = 0; i < n; i++) driveArr[i] = thermalDriveAt(i, sun, shadow, lf, w);
+  const pool = stepColdPool(elevation, width, height, mpp, driveArr, w.windSpeedMs, dtSec);
+
   // Smoothed gradient for draw channelization: cold air drains down creeks.
   const rDraw = Math.max(1, Math.round(DRAW_RADIUS_M / mpp));
   const smooth = boxMean(elevation, width, height, rDraw);
@@ -175,7 +193,7 @@ export function computeWindField(patch, env = {}) {
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const i = y * width + x;
-      const drive = thermalDriveAt(i, sun, shadow, lf, w);
+      const drive = driveArr[i];
       thermalDrive[i] = drive;
 
       // Uphill unit vector from aspect (aspect = downhill compass direction).
@@ -193,6 +211,12 @@ export function computeWindField(patch, env = {}) {
       const tvSlope = drive < 0 ? 0.25 + slopeSin : slopeSin;
       let tvx = ux * tvSlope * drive * tvMs * thermScale;
       let tvy = uy * tvSlope * drive * tvMs * thermScale;
+      // The cold pool holds the bottom down: in the enclosed lows (draws)
+      // the deeper the pool, the weaker the drainage wind it spawns — the
+      // wind already pulled the cold air out of the bottom, so the
+      // entrainment phase is brief by design. Open-slope katabatics drain
+      // freely; the pool only modulates the draws and valley floor.
+      if (drive < 0 && classes[i] === LANDFORM.DRAW) { tvx *= pool[i]; tvy *= pool[i]; }
 
       // Draw channelization during katabatic drainage on DRAW pixels.
       if (drive < 0 && classes[i] === LANDFORM.DRAW) {
@@ -212,7 +236,7 @@ export function computeWindField(patch, env = {}) {
           if (bm > 1e-6) {
             // Drainage is driven by the smoothed valley gradient, not just the
             // local facet slope: the flat canyon floor still runs a creek.
-            const k = (0.35 + slopeSin) * -drive / bm; // preserve |vThermal|
+            const k = (0.35 + slopeSin) * -drive * pool[i] / bm; // preserve |vThermal|
             tvx = bx * k;
             tvy = by * k;
           }
@@ -251,6 +275,9 @@ export function computeWindField(patch, env = {}) {
       if (dotUp < LEE_DOT) {
         mag *= 1 - LEE_MAX_CUT * clamp01((-dotUp - 0.35) / 0.65);
       }
+      // Pooled bottoms hold the synoptic wind down: while the pool is deep
+      // the cold air is too dense for a light breeze to lift it.
+      if (drive < 0) mag *= 1 - POOL_HOLD * pool[i];
 
       // Swirl: wind crossing a thermal barrier (ridge crests, draw walls)
       // sheds divergence-free eddies — the curl of the band-passed terrain
