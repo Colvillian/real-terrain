@@ -302,3 +302,6 @@ weather.windSpeedMs = Number(hud.wind.value) * MPH;
 syncWeatherUi();
 render();
 window.addEventListener('resize', () => viewport.resize());
+
+// Debug/audit handle (harmless in production; used by console checks).
+window.__rt = { viewport, patch, weather };
