@@ -40,6 +40,11 @@ const DRAW_BLEND = 0.7;        // channelization: smoothed-gradient weight
 const DRAW_RADIUS_M = 120;     // channelization: smoothing radius (meters)
 const LEE_DOT = -0.35;         // leeward shelter threshold on dot(syn, uphill)
 const LEE_MAX_CUT = 0.6;       // max synoptic attenuation on steep lee faces
+const SWIRL_K = 0.40;          // shed rate: wind speed × barrier-crossing fraction
+const SWIRL_MAX = 1.2;         // m/s: cap on the shed eddy speed
+const SWIRL_RADIUS_M = 60;     // band-pass potential radius for the eddy curl
+const SWIRL_GAIN = 14;         // potential-gradient -> eddy-speed gain
+const SWIRL_MIN_CROSS = 0.05;  // wind component across uphill that sheds eddies
 const TANGENT_LO = 18;         // deg: tangent projection begins
 const TANGENT_HI = 35;         // deg: tangent projection complete
 const STALL_EPS = 0.02;        // m/s: radial-flow sign epsilon for stats
@@ -145,6 +150,14 @@ export function computeWindField(patch, env = {}) {
   // Smoothed gradient for draw channelization: cold air drains down creeks.
   const rDraw = Math.max(1, Math.round(DRAW_RADIUS_M / mpp));
   const smooth = boxMean(elevation, width, height, rDraw);
+  // Finer smoothing for the swirl potential: fine - smooth is a band-pass
+  // that isolates crest bumps and draw heads without the broad terrain trend.
+  const rSwirl = Math.max(1, Math.round(SWIRL_RADIUS_M / mpp));
+  const fine = boxMean(elevation, width, height, rSwirl);
+  // Band-pass potential: fine relief minus the broad terrain trend. Its curl
+  // is divergence-free, so shed eddies swirl without injecting sources/sinks.
+  const psi = new Float32Array(n);
+  for (let i = 0; i < n; i++) psi[i] = fine[i] - smooth[i];
 
   const fromRad = w.windFromDeg * DEG;
   const synX = -Math.sin(fromRad), synY = Math.cos(fromRad); // east, south
@@ -236,8 +249,28 @@ export function computeWindField(patch, env = {}) {
         mag *= 1 - LEE_MAX_CUT * clamp01((-dotUp - 0.35) / 0.65);
       }
 
-      const fx = tvx + sx * mag;
-      const fy = tvy + sy * mag;
+      // Swirl: wind crossing a thermal barrier (ridge crests, draw walls)
+      // sheds divergence-free eddies — the curl of the band-passed terrain
+      // potential. The gate is the head-on fraction of the wind along the
+      // uphill axis: flow skimming a crest stays smooth, flow pushing into a
+      // face curls around it. Flat ground has no uphill vector, never sheds.
+      const synMag = Math.hypot(sx, sy);
+      const cross = synMag > 1e-6 ? Math.abs(sx * ux + sy * uy) / synMag : 0;
+      let swirlX = 0, swirlY = 0;
+      if (cross > SWIRL_MIN_CROSS) {
+        const shed = Math.min(SWIRL_MAX, SWIRL_K * mag * cross);
+        const xl = x > 0 ? x - 1 : x, xr = x < width - 1 ? x + 1 : x;
+        const yu = y > 0 ? y - 1 : y, yd = y < height - 1 ? y + 1 : y;
+        const dpx = (psi[y * width + xr] - psi[y * width + xl]) * 0.5 / mpp;
+        const dpy = (psi[yd * width + x] - psi[yu * width + x]) * 0.5 / mpp;
+        swirlX = shed * dpy * SWIRL_GAIN;   // curl: (dψ/dy, -dψ/dx)
+        swirlY = -shed * dpx * SWIRL_GAIN;
+        const sm = Math.hypot(swirlX, swirlY);
+        if (sm > SWIRL_MAX) { swirlX *= SWIRL_MAX / sm; swirlY *= SWIRL_MAX / sm; }
+      }
+
+      const fx = tvx + sx * mag + swirlX;
+      const fy = tvy + sy * mag + swirlY;
       vx[i] = fx;
       vy[i] = fy;
       const sp = Math.hypot(fx, fy);

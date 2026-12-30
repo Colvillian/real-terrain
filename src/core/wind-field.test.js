@@ -273,6 +273,48 @@ test('prevailing wind yields in the canyon: night drainage owns the draw', () =>
   assert.ok(radialDown / n > 0.7, `drainage carries the draw flow downslope (${radialDown / n})`);
 });
 
+test('wind crossing a thermal barrier sheds swirl; flat ground stays smooth', () => {
+  // North-south ridge (Gaussian crest along y): a west wind crosses it, so
+  // the curved flanks must shed divergence-free eddies — local rotation in
+  // the flow. The same wind over flat ground must stay perfectly smooth.
+  const ridge = makeTerrainPatch({
+    bounds: [[-1, -1], [1, -1], [1, 1], [-1, 1]],
+    width: 48, height: 48, metersPerPixel: 10,
+    elevation: (() => {
+      const e = new Float32Array(48 * 48);
+      for (let y = 0; y < 48; y++) for (let x = 0; x < 48; x++) {
+        const d = x - 24;
+        e[y * 48 + x] = 100 + 30 * Math.exp(-(d * d) / 50);
+      }
+      return e;
+    })(),
+  });
+  const flat = makeTerrainPatch({
+    bounds: [[-1, -1], [1, -1], [1, 1], [-1, 1]],
+    width: 48, height: 48, metersPerPixel: 10,
+    elevation: new Float32Array(48 * 48).fill(100),
+  });
+  const weather = { windSpeedMs: 4, windFromDeg: 270, cloudCover: 0 };
+  const curlAt = (f, x, y) => {
+    const R = 2, w = 48;
+    return Math.abs(
+      (f.vy[y * w + x + R] - f.vy[y * w + x - R])
+      - (f.vx[(y + R) * w + x] - f.vx[(y - R) * w + x]));
+  };
+  const fr = computeWindField(ridge, { sun: NIGHT_SUN, weather });
+  const ff = computeWindField(flat, { sun: NIGHT_SUN, weather });
+  let ridgeMax = 0;
+  for (let y = 4; y < 44; y++) for (let x = 4; x < 44; x++) {
+    ridgeMax = Math.max(ridgeMax, curlAt(fr, x, y));
+  }
+  let flatMax = 0;
+  for (let y = 4; y < 44; y++) for (let x = 4; x < 44; x++) {
+    flatMax = Math.max(flatMax, curlAt(ff, x, y));
+  }
+  assert.ok(ridgeMax > 0.005, `ridge crossing sheds swirl (${ridgeMax})`);
+  assert.ok(flatMax < 1e-6, `flat ground stays smooth (${flatMax})`);
+});
+
 test('DEFAULT_WEATHER exposes the documented SI defaults', () => {
   assert.equal(DEFAULT_WEATHER.windSpeedMs, 3.0);
   assert.equal(DEFAULT_WEATHER.windFromDeg, 270);
