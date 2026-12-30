@@ -16,6 +16,20 @@ export class ViewportAdapter {
   // eslint-disable-next-line no-unused-vars
   setOverlay(overlay) { throw new Error('not implemented'); }
 
+  // Update (or create) the image overlay `id` covering `bounds` with raw RGBA
+  // pixels. Repeated calls must update the existing source smoothly — no
+  // layer teardown, no flicker on scrub.
+  // eslint-disable-next-line no-unused-vars
+  setOverlayTexture(id, bounds, rgba) { throw new Error('not implemented'); }
+
+  // Set the composited opacity (0..1) of overlay `id`.
+  // eslint-disable-next-line no-unused-vars
+  setOverlayOpacity(id, opacity) { throw new Error('not implemented'); }
+
+  // Remove overlay `id` (layer + source) if present.
+  // eslint-disable-next-line no-unused-vars
+  removeOverlay(id) { throw new Error('not implemented'); }
+
   // Re-fit the map after a container resize.
   resize() { throw new Error('not implemented'); }
 }

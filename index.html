@@ -10,10 +10,72 @@
   <style>
     html, body { margin: 0; height: 100%; background: #0b1020; }
     #map { position: absolute; inset: 0; }
+
+    /* Floating HUD — compact, non-intrusive, plain HTML/CSS. */
+    #hud {
+      position: absolute; top: 12px; left: 12px; z-index: 10;
+      width: 232px; padding: 10px 12px;
+      background: rgba(13, 18, 34, 0.82);
+      border: 1px solid rgba(140, 160, 210, 0.25);
+      border-radius: 10px;
+      color: #cdd6ee;
+      font: 12px/1.5 system-ui, sans-serif;
+      backdrop-filter: blur(6px);
+      user-select: none;
+    }
+    #hud .row { display: flex; align-items: center; gap: 8px; margin: 5px 0; }
+    #hud label { width: 52px; flex: none; color: #8fa0c4; }
+    #hud input[type="date"], #hud select {
+      flex: 1; min-width: 0;
+      background: #1a2340; color: #cdd6ee;
+      border: 1px solid rgba(140, 160, 210, 0.3);
+      border-radius: 5px; padding: 2px 4px; font: inherit;
+    }
+    #hud input[type="range"] { flex: 1; min-width: 0; accent-color: #7f9cf5; }
+    #hud .time-label { width: 38px; flex: none; text-align: right;
+      font-family: ui-monospace, monospace; color: #cdd6ee; }
+    #hud-readout {
+      margin-top: 7px; padding-top: 6px;
+      border-top: 1px solid rgba(140, 160, 210, 0.2);
+      font-family: ui-monospace, monospace; font-size: 11px;
+      color: #9fb0d6; white-space: nowrap;
+    }
+    #hud-readout b { color: #e8edfb; font-weight: 600; }
   </style>
 </head>
 <body>
   <div id="map"></div>
+
+  <div id="hud">
+    <div class="row">
+      <label for="hud-date">Date</label>
+      <input id="hud-date" type="date" value="2026-10-15" />
+    </div>
+    <div class="row">
+      <label for="hud-time">Time</label>
+      <input id="hud-time" type="range" min="0" max="95" step="1" value="34" />
+      <span class="time-label" id="hud-time-label">08:30</span>
+    </div>
+    <div class="row">
+      <label for="hud-overlay">Overlay</label>
+      <select id="hud-overlay">
+        <option value="thermal">Thermals</option>
+        <option value="shadows" selected>Sun &amp; Shadows</option>
+        <option value="off">Off</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="hud-opacity">Opacity</label>
+      <input id="hud-opacity" type="range" min="0" max="1" step="0.05" value="0.85" />
+    </div>
+    <div id="hud-readout">
+      <b id="hud-local-time">08:30</b>
+      Az <b id="hud-az">—</b>°
+      El <b id="hud-el">—</b>°
+      <b id="hud-ms">—</b> ms
+    </div>
+  </div>
+
   <script type="module" src="./src/app.js"></script>
 </body>
 </html>
