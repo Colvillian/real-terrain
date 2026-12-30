@@ -117,7 +117,7 @@ export class FlowCanvas {
     this._last = now;
     stepParticles(this.pool, this.field, dt, {
       speedScale: SPEED_SCALE, stallSpeed: STALL, maxAgeSec: MAX_AGE,
-      activeCount: this._active, trailEvery: 30, // slow drift needs long history
+      activeCount: this._active, trailEvery: 15, // ~0.5 s ribbon: sleek, not cometary
     });
     this._draw();
     if (this._onFrame) this._onFrame();
