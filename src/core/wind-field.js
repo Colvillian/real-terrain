@@ -29,8 +29,8 @@ export const DEFAULT_WEATHER = {
 };
 
 const DEG = Math.PI / 180;
-const SUNLIT_GAIN = 1.75;      // insolation*solarFactor -> drive scale
-const SHADED_DAY = -0.25;      // mild cool drainage bias in daytime shade
+const SUNLIT_GAIN = 2.3;       // insolation*solarFactor -> drive scale
+const SHADED_DAY = -0.30;      // cool drainage bias in daytime shade
 const NIGHT_KAT = -0.70;       // clear-night radiative katabatic drive
 const KAT_POOL = 0.8;          // cold-air pooling: drainage bottoms darkest
 const TWILIGHT_DEG = 8;        // ±deg: night drainage blends into dawn here
@@ -79,12 +79,19 @@ export function resolveWeather(weather) {
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
+// Soft knee: compresses the extremes smoothly so ±1 never pins a flat plate.
+const softLim = (d) => {
+  const k = 0.015;
+  if (d > 0.97) return 0.97 + k * Math.tanh((d - 0.97) / k);
+  if (d < -0.97) return -0.97 - k * Math.tanh((-d - 0.97) / k);
+  return d;
+};
+
 // Cold-air pooling: drainage bottoms strengthen, ridges weaken — no flat plates.
 const katPool = (rsp) => 1 + KAT_POOL * (0.5 - rsp);
 const smoothstep = (k) => k * k * (3 - 2 * k);
 
-// Daytime drive: sunlit insolation (smooth saturation) or pooled shaded
-// drainage; valley fog damps bottom-quarter upslope.
+// Daytime drive: sunlit insolation or pooled shaded drainage; fog damps.
 function dayDriveAt(i, sun, shadow, lf, w) {
   const solarFactor = 1 - 0.85 * Math.pow(w.cloudCover, 1.5);
   // Insolation ramps in over twice the twilight band — lit side fades up.
@@ -103,8 +110,7 @@ function dayDriveAt(i, sun, shadow, lf, w) {
   return drive;
 }
 
-// Thermal drive per pixel, in [-1, +1]. Night drainage fades into the daytime
-// field across a ±TWILIGHT_DEG band around sunrise/sunset — gradual dawn.
+// Thermal drive per pixel, in [-1, +1]: night blends into day over ±TWILIGHT_DEG.
 function thermalDriveAt(i, sun, shadow, lf, w) {
   const night = NIGHT_KAT * (1 - 0.70 * w.cloudCover) * katPool(lf.rsp[i]);
   const alt = sun.altitudeDeg;
@@ -119,7 +125,7 @@ function thermalDriveAt(i, sun, shadow, lf, w) {
     if (drive > 0) drive *= 1 - rain;
     drive -= RAIN_INJECT * rain;
   }
-  return drive < -1 ? -1 : drive > 1 ? 1 : drive;
+  return softLim(drive);
 }
 
 export function computeWindField(patch, env = {}) {
@@ -132,14 +138,12 @@ export function computeWindField(patch, env = {}) {
   const lf = env.landforms ?? analyzeLandforms(patch);
   const { slopeDeg, aspectDeg, rsp, tpiBroad, classes } = lf;
 
-  // Smoothed elevation gradient for draw channelization (cold air drains
-  // lengthwise down creeks instead of colliding into the channel centerline).
+  // Smoothed gradient for draw channelization: cold air drains down creeks.
   const rDraw = Math.max(1, Math.round(DRAW_RADIUS_M / mpp));
   const smooth = boxMean(elevation, width, height, rDraw);
 
   const fromRad = w.windFromDeg * DEG;
-  const synX = -Math.sin(fromRad);   // east
-  const synY = Math.cos(fromRad);    // south (grid)
+  const synX = -Math.sin(fromRad), synY = Math.cos(fromRad); // east, south
 
   const vx = new Float32Array(n);
   const vy = new Float32Array(n);
@@ -156,11 +160,7 @@ export function computeWindField(patch, env = {}) {
       // Uphill unit vector from aspect (aspect = downhill compass direction).
       const a = aspectDeg[i];
       let ux = 0, uy = 0;
-      if (a >= 0) {
-        const ar = a * DEG;
-        ux = -Math.sin(ar);
-        uy = Math.cos(ar);
-      }
+      if (a >= 0) { const ar = a * DEG; ux = -Math.sin(ar); uy = Math.cos(ar); }
       const slopeSin = Math.sin(slopeDeg[i] * DEG);
 
       // Slope-coupled thermal vector: positive drive pushes upslope.
@@ -190,17 +190,14 @@ export function computeWindField(patch, env = {}) {
       // Synoptic wind: exposure/shelter, tangent projection, lee shelter.
       let sx = synX, sy = synY;
       if (slopeDeg[i] > TANGENT_LO) {
-        // Project onto the slope tangent plane so flow wraps around spurs.
-        // Surface normal (east, north, up) ∝ (-dE/dx, +dE/dy_south, 1);
-        // uphill horizontal dir is (ux, -uy) in (east, north), gradient
-        // magnitude tan(slope), so normal ∝ (-ux·tan, uy·tan, 1).
+        // Project onto the slope tangent plane so flow wraps around spurs;
+        // normal ∝ (-ux·tan(slope), uy·tan(slope), 1).
         const tanS = Math.tan(slopeDeg[i] * DEG);
         const nx = -ux * tanS, ny = uy * tanS;
         const inv = 1 / Math.sqrt(nx * nx + ny * ny + 1);
         const dot = (sx * nx + (-sy) * ny) * inv; // wind is horizontal
         const t = clamp01((slopeDeg[i] - TANGENT_LO) / (TANGENT_HI - TANGENT_LO));
-        const veT = sx - dot * nx * inv;   // tangent component (east)
-        const vnT = -sy - dot * ny * inv;  // tangent component (north)
+        const veT = sx - dot * nx * inv, vnT = -sy - dot * ny * inv; // tangent
         sx += (veT - sx) * t;
         sy += (-vnT - sy) * t;             // back to grid (south-positive)
       }
