@@ -100,12 +100,13 @@ const hud = {
   wxMax: document.getElementById('hud-wx-max'),
   wxUp: document.getElementById('hud-wx-up'),
   wxDown: document.getElementById('hud-wx-down'),
-  sun: document.getElementById('hud-sun'),
-  sunRing: document.getElementById('hud-sun-ring'),
-  sunArrow: document.getElementById('hud-sun-arrow'),
-  sunOrb: document.getElementById('hud-sun-orb'),
-  sunAz: document.getElementById('hud-sun-az'),
-  sunEl: document.getElementById('hud-sun-el'),
+  compass: document.getElementById('hud-compass'),
+  compassRing: document.getElementById('compass-ring'),
+  compassSun: document.getElementById('compass-sun'),
+  compassBeam: document.getElementById('compass-beam'),
+  compassStops: Array.from(document.querySelectorAll('.beam-stop')),
+  compassMoon: document.getElementById('compass-moon'),
+  compassReadout: document.getElementById('compass-readout'),
 };
 
 const fmtSlot = (slot) =>
@@ -190,8 +191,9 @@ hud.opacity.addEventListener('input', () => {
 hud.time.addEventListener('input', () => playback.stop());
 
 const compass = new SunCompass({
-  svg: hud.sun, ring: hud.sunRing, arrow: hud.sunArrow, orb: hud.sunOrb,
-  azLabel: hud.sunAz, elLabel: hud.sunEl,
+  root: hud.compass, ring: hud.compassRing, sun: hud.compassSun,
+  beam: hud.compassBeam, stops: hud.compassStops, moon: hud.compassMoon,
+  readout: hud.compassReadout,
   onResetNorth: () => viewport.resetNorth(),
 });
 viewport.onBearingChange((bearing) => compass.setBearing(bearing));

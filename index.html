@@ -90,19 +90,53 @@
       font-size: 10px; color: #9fb0d6; white-space: nowrap;
     }
     #hud-wx-readout b { color: #e8edfb; font-weight: 600; }
-    /* Sun compass row. */
-    #hud .sun-row { align-items: center; gap: 10px; margin: 7px 0 2px; }
-    #hud-sun { flex: none; cursor: pointer; }
-    #hud-sun .card {
-      fill: #8fa0c4; font: 600 9px system-ui, sans-serif;
-      text-anchor: middle;
+    /* Floating sun-aspect compass — lives outside #hud so collapsing the
+       panel never hides it; translucent glass backing keeps it readable
+       over bright Topo / Hybrid / LiDAR basemaps. Top-right, cleanly below
+       the NavigationControl, so it never collides with the (two-line)
+       attribution stack at bottom-right. */
+    #hud-compass {
+      position: absolute; right: 12px; top: 108px; z-index: 10;
+      display: flex; flex-direction: column; align-items: center; gap: 3px;
+      padding: 7px 7px 5px;
+      background: rgba(13, 18, 34, 0.62);
+      border: 1px solid rgba(140, 160, 210, 0.28);
+      border-radius: 14px;
+      backdrop-filter: blur(5px);
+      cursor: pointer; user-select: none;
     }
-    #hud-sun.night #hud-sun-arrow line { stroke: #8fa0c4; }
-    #hud-sun.night #hud-sun-orb { fill: #b9c4dd; }
-    #hud .sun-meta {
-      color: #8fa0c4; font-size: 10px; line-height: 1.4;
+    #hud-compass svg { display: block; }
+    #hud-compass .dial {
+      fill: rgba(16, 24, 46, 0.45);
+      stroke: rgba(140, 160, 210, 0.4); stroke-width: 1;
     }
-    #hud .sun-meta b { color: #e8edfb; font-size: 12px; }
+    #hud-compass .ticks line {
+      stroke: rgba(160, 180, 230, 0.5); stroke-width: 1.3;
+    }
+    #hud-compass .ticks line.cardinal {
+      stroke: rgba(190, 205, 240, 0.85); stroke-width: 2;
+    }
+    #hud-compass text {
+      text-anchor: middle; fill: #cdd6ee;
+      font: 700 9px system-ui, sans-serif;
+    }
+    #hud-compass text.n { fill: #ff9d7a; }
+    #hud-compass text.icard { font-size: 6.5px; font-weight: 600; fill: #8fa0c4; }
+    #hud-compass .glow { fill: #ffd166; opacity: 0.22; }
+    #hud-compass .disc { fill: #ffd166; stroke: #fff3d1; stroke-width: 0.8; }
+    #hud-compass .rays line {
+      stroke: #ffd166; stroke-width: 1.6; stroke-linecap: round;
+    }
+    #hud-compass #compass-moon path { fill: #b9c4dd; opacity: 0.85; }
+    #hud-compass.night .glow,
+    #hud-compass.night .disc,
+    #hud-compass.night .rays { display: none; }
+    #hud-compass .hub { fill: rgba(232, 237, 251, 0.85); }
+    #compass-readout {
+      font: 600 10px/1.2 ui-monospace, monospace; color: #e8edfb;
+      background: rgba(13, 18, 34, 0.55);
+      border-radius: 6px; padding: 2px 7px; white-space: nowrap;
+    }
     #hud-play { margin-left: 6px; padding: 2px 8px; }
   </style>
 </head>
@@ -185,28 +219,74 @@
         <b id="hud-wx-up">—</b>% up / <b id="hud-wx-down">—</b>% down
       </div>
     </div>
-    <div class="row sun-row" title="Sun compass — ring rotates with map bearing">
-      <svg id="hud-sun" viewBox="-34 -34 68 68" width="62" height="62" role="img" aria-label="Sun compass">
-        <g id="hud-sun-ring">
-          <circle r="24" fill="none" stroke="rgba(140, 160, 210, 0.35)" stroke-width="1" />
-          <text class="card" x="0" y="-27">N</text>
-          <text class="card" x="30" y="3.5">E</text>
-          <text class="card" x="0" y="33">S</text>
-          <text class="card" x="-30" y="3.5">W</text>
-          <g id="hud-sun-arrow">
-            <line x1="0" y1="-4" x2="0" y2="-18" stroke="#ffd166" stroke-width="2.5" stroke-linecap="round" />
-            <circle id="hud-sun-orb" cx="0" cy="-18" r="5" fill="#ffd166" />
-          </g>
-        </g>
-      </svg>
-      <div class="sun-meta">Sun from <b id="hud-sun-az">—</b><br /><b id="hud-sun-el">—</b></div>
-    </div>
     <div id="hud-readout">
       <b id="hud-local-time">08:00</b>
       Az <b id="hud-az">—</b>°
       El <b id="hud-el">—</b>°
       <b id="hud-ms">—</b> ms
     </div>
+  </div>
+
+  <!-- Floating sun-aspect compass: outside #hud, top-right below the
+       NavigationControl. The rose + sun rotate with the camera bearing;
+       the golden icon + inward beam mark the sun's aspect on the dial. -->
+  <div id="hud-compass" title="Sun aspect — click to face north">
+    <svg viewBox="-52 -52 104 104" width="96" height="96" role="img"
+         aria-label="Sun aspect compass">
+      <defs>
+        <linearGradient id="compass-beam-grad" gradientUnits="userSpaceOnUse"
+                        x1="0" y1="-42" x2="0" y2="0">
+          <stop class="beam-stop" offset="0" stop-color="#ffd166" stop-opacity="0.8" />
+          <stop class="beam-stop" offset="0.55" stop-color="#ffd166" stop-opacity="0.3" />
+          <stop class="beam-stop" offset="1" stop-color="#ffd166" stop-opacity="0" />
+        </linearGradient>
+      </defs>
+      <circle class="dial" r="38.5" />
+      <g id="compass-ring">
+        <g class="ticks">
+          <line class="cardinal" x1="0" y1="-32" x2="0" y2="-37.5" />
+          <line class="cardinal" transform="rotate(90)" x1="0" y1="-32" x2="0" y2="-37.5" />
+          <line class="cardinal" transform="rotate(180)" x1="0" y1="-32" x2="0" y2="-37.5" />
+          <line class="cardinal" transform="rotate(270)" x1="0" y1="-32" x2="0" y2="-37.5" />
+          <line transform="rotate(45)" x1="0" y1="-34.5" x2="0" y2="-37.5" />
+          <line transform="rotate(135)" x1="0" y1="-34.5" x2="0" y2="-37.5" />
+          <line transform="rotate(225)" x1="0" y1="-34.5" x2="0" y2="-37.5" />
+          <line transform="rotate(315)" x1="0" y1="-34.5" x2="0" y2="-37.5" />
+        </g>
+        <text class="n" x="0" y="-24">N</text>
+        <text x="26.5" y="3.5">E</text>
+        <text x="0" y="30.5">S</text>
+        <text x="-26.5" y="3.5">W</text>
+        <text class="icard" transform="rotate(45)" x="0" y="-24.5">NE</text>
+        <text class="icard" transform="rotate(135)" x="0" y="-24.5">SE</text>
+        <text class="icard" transform="rotate(225)" x="0" y="-24.5">SW</text>
+        <text class="icard" transform="rotate(315)" x="0" y="-24.5">NW</text>
+      </g>
+      <g id="compass-sun">
+        <path id="compass-beam" fill="url(#compass-beam-grad)"
+              d="M -6.57 -41.48 L 6.57 -41.48 L 4.88 -10.96 Q 0 -9 -4.88 -10.96 Z" />
+        <g id="compass-moon" style="display: none">
+          <path transform="translate(0 -43)"
+                d="M 1.6 -5.4 A 5.6 5.6 0 1 0 1.6 5.4 A 4.4 4.4 0 1 1 1.6 -5.4 Z" />
+        </g>
+        <g id="compass-icon">
+          <circle class="glow" cy="-43" r="8.5" />
+          <circle class="disc" cy="-43" r="4.6" />
+          <g class="rays">
+            <line x1="0" y1="-48.8" x2="0" y2="-51.2" />
+            <line transform="rotate(45 0 -43)" x1="0" y1="-48.8" x2="0" y2="-51.2" />
+            <line transform="rotate(90 0 -43)" x1="0" y1="-48.8" x2="0" y2="-51.2" />
+            <line transform="rotate(135 0 -43)" x1="0" y1="-48.8" x2="0" y2="-51.2" />
+            <line transform="rotate(180 0 -43)" x1="0" y1="-48.8" x2="0" y2="-51.2" />
+            <line transform="rotate(225 0 -43)" x1="0" y1="-48.8" x2="0" y2="-51.2" />
+            <line transform="rotate(270 0 -43)" x1="0" y1="-48.8" x2="0" y2="-51.2" />
+            <line transform="rotate(315 0 -43)" x1="0" y1="-48.8" x2="0" y2="-51.2" />
+          </g>
+        </g>
+      </g>
+      <circle class="hub" r="2" />
+    </svg>
+    <div id="compass-readout">—</div>
   </div>
 
   <script type="module" src="./src/app.js"></script>

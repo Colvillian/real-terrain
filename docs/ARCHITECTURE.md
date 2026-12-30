@@ -69,3 +69,6 @@ Run it before pushing.
 - The Milestone 5 polish pass modifies the same HUD, adapter, and flow-canvas
   files, so its branch is cut from `feat/basemap-layers`, not `main` — that
   preserves the unmerged basemaps and contour worker without merge conflicts.
+- `feat/sun-aspect-compass` — unmerged, cut from `main` @ `7997da7`: floating
+  bearing-synced sun-aspect compass (`src/hud/sun-compass.js` + pure
+  `src/hud/compass-aspect.js`), replacing the in-panel sun dial.

@@ -1,33 +1,49 @@
-// src/hud/sun-compass.js — bearing-synced Sun & Compass dial (HUD layer).
-// Pure DOM module: the N/E/S/W ring counter-rotates with the MapLibre camera
-// bearing, the amber orb + arrow point at the true sun azimuth (where the
-// sunlight comes FROM across the ridges), the orb grows with sun elevation,
-// and the dial dims to a muted moon state when altitudeDeg <= 0. Clicking
-// the dial resets the camera to true north.
+// src/hud/sun-compass.js — floating bearing-synced sun-aspect compass.
+// Lives outside the collapsible HUD panel (bottom-right over the map) so it
+// survives panel collapse. The N/E/S/W rose counter-rotates with the MapLibre
+// camera bearing; the golden sun icon rides the ring at the sun's true
+// azimuth and casts a gradient light beam inward across the dial face, its
+// strength/colour/reach modulated by solar altitude. Below the horizon the
+// icon swaps to a muted crescent moon with no beam. Clicking resets bearing
+// to north. All aspect math lives in the pure compass-aspect.js module.
+
+import {
+  beamStrength, beamSpread, beamReach, beamWarmth, beamColor,
+  beamPath, readoutText,
+} from './compass-aspect.js';
 
 export class SunCompass {
-  constructor({ svg, ring, arrow, orb, azLabel, elLabel, onResetNorth }) {
-    this.svg = svg;
+  constructor({ root, ring, sun, beam, stops, moon, readout, onResetNorth }) {
+    this.root = root;
     this.ring = ring;
-    this.arrow = arrow;
-    this.orb = orb;
-    this.azLabel = azLabel;
-    this.elLabel = elLabel;
-    svg.addEventListener('click', () => onResetNorth?.());
+    this.sun = sun;
+    this.beam = beam;
+    this.stops = stops;      // [near, mid, far] gradient stops
+    this.moon = moon;
+    this.readout = readout;
+    root.addEventListener('click', () => onResetNorth?.());
   }
 
+  // Rose + sun counter-rotate with the camera so north stays true on screen.
   setBearing(bearingDeg) {
     this.ring.setAttribute('transform', `rotate(${(-bearingDeg).toFixed(1)})`);
   }
 
   setSun(azimuthDeg, altitudeDeg) {
-    this.arrow.setAttribute('transform', `rotate(${azimuthDeg.toFixed(1)})`);
-    this.azLabel.textContent = `${Math.round(azimuthDeg)}°`;
     const night = altitudeDeg <= 0;
-    this.svg.classList.toggle('night', night);
-    // Orb radius tracks elevation: a low sun reads as a small pip, high noon
-    // as a full disc; below the horizon the pip disappears (moon state).
-    this.orb.setAttribute('r', night ? '0' : (3 + Math.min(1, altitudeDeg / 60) * 4).toFixed(1));
-    this.elLabel.textContent = night ? 'below horizon' : `${Math.round(altitudeDeg)}° up`;
+    this.root.classList.toggle('night', night);
+    this.sun.setAttribute('transform', `rotate(${azimuthDeg.toFixed(1)})`);
+    this.moon.style.display = night ? '' : 'none';
+    this.beam.style.display = night ? 'none' : '';
+    if (!night) {
+      const strength = beamStrength(altitudeDeg);
+      const colour = beamColor(beamWarmth(altitudeDeg));
+      this.beam.setAttribute('d', beamPath(beamSpread(altitudeDeg), beamReach(altitudeDeg)));
+      this.beam.style.opacity = strength.toFixed(2);
+      this.stops[0].setAttribute('stop-color', colour);
+      this.stops[1].setAttribute('stop-color', colour);
+      this.stops[2].setAttribute('stop-color', colour);
+    }
+    this.readout.textContent = readoutText(azimuthDeg, altitudeDeg);
   }
 }
