@@ -4,7 +4,7 @@ import { makeTerrainPatch } from '../core/terrain.js';
 import { synthElevation } from '../core/terrain.js';
 import { analyzeLandforms, LANDFORM } from '../core/landforms.js';
 import { computeShadowMask } from '../core/shadow-cast.js';
-import { computeWindField, DEFAULT_WEATHER } from './wind-field.js';
+import { computeWindField, DEFAULT_WEATHER, THERMAL_COUPLING } from './wind-field.js';
 
 // A plane rising to the NORTH: uphill = north, surface faces the southern sun.
 // Elevation 2 m per pixel row (y grows south), mpp = 10.
@@ -195,6 +195,28 @@ test('night drains gradually into dawn across the twilight band', () => {
   }
   assert.ok(means[0] < -0.5, 'band starts in full night drainage');
   assert.ok(means[means.length - 1] > -0.3, 'band ends in dawn shade, warmer than night');
+});
+
+test('light wind keeps thermals alive; storm wind washes them to the floor', () => {
+  const MPH = 0.44704;
+  const C = 16 * 32 + 16; // interior pixel: NONE class, unit synoptic exposure
+  // Wind from the south blows upslope the north-rising plane; at the interior
+  // pixel the northward (−vy) component is exactly thermal + wind push.
+  const south = (s) => computeWindField(plane, {
+    sun: SOUTH_SUN, weather: { cloudCover: 0.05, windSpeedMs: s, windFromDeg: 180 },
+  });
+  const T = -south(0).vy[C]; // thermal alone, full strength
+  assert.ok(T > 0.3, `thermals exist in calm air (${T})`);
+  // A 6 mph breeze is below the calm threshold: the thermal survives intact.
+  const breeze = -south(6 * MPH).vy[C];
+  assert.ok(Math.abs(breeze - (T + 6 * MPH)) < 1e-3,
+    `breeze keeps the full thermal (${breeze} vs ${T + 6 * MPH})`);
+  // A 20 mph storm keeps only the coupling floor fraction of the thermal.
+  const storm = -south(20 * MPH).vy[C];
+  assert.ok(Math.abs(storm - (THERMAL_COUPLING.floor * T + 20 * MPH)) < 0.01,
+    `storm washes thermals to the floor (${storm})`);
+  // The scalar drive field is wind-independent.
+  assert.deepEqual(south(0).thermalDrive, south(20 * MPH).thermalDrive);
 });
 
 test('DEFAULT_WEATHER exposes the documented SI defaults', () => {

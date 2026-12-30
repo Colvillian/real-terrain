@@ -1,18 +1,14 @@
 // src/core/wind-field.js — coupled diurnal thermal + terrain-deflected wind.
 // Pure math only: no DOM, no MapLibre, no window. Node-testable. O(W·H).
 //
-// Grid orientation (matches shadow-cast.js / landforms.js):
-//   row y = 0 is NORTH, y grows SOUTH; column x = 0 is WEST, x grows EAST.
-//   vx = east component (m/s), vy = SOUTH component (m/s).
-// Meteorological convention: windFromDeg is the compass direction the wind
-// blows FROM (0 = N blowing S, 270 = W blowing E). Vector =
-//   [-sin(fromRad), -cos(fromRad)] in (east, north)
-// which in grid coords is vx = -sin(fromRad), vy = +cos(fromRad):
-//   270° -> +vx (eastward), 0° -> +vy (southward, i.e. -vy north-positive).
+// Grid orientation (matches shadow-cast.js / landforms.js): row y = 0 is
+// NORTH, y grows SOUTH; column x = 0 is WEST, x grows EAST. vx = east m/s,
+// vy = SOUTH m/s.
+// Meteorological convention: windFromDeg is the direction the wind blows FROM
+// (0 = N blowing S, 270 = W blowing E); grid vector = [-sin, +cos] (east, south).
 //
-// Inputs: a TerrainPatch plus { sun?, shadow?, landforms?, weather?, date? }.
-// Precomputed shadow/landforms are reused when supplied (time/weather scrubs
-// never recompute geometry); otherwise they are computed lazily here.
+// Inputs: TerrainPatch plus { sun?, shadow?, landforms?, weather?, date? };
+// precomputed shadow/landforms are reused when supplied, else computed lazily.
 
 import { sunPosition } from './sun-ephemeris.js';
 import { computeShadowMask } from './shadow-cast.js';
@@ -47,6 +43,10 @@ const LEE_MAX_CUT = 0.6;       // max synoptic attenuation on steep lee faces
 const TANGENT_LO = 18;         // deg: tangent projection begins
 const TANGENT_HI = 35;         // deg: tangent projection complete
 const STALL_EPS = 0.02;        // m/s: radial-flow sign epsilon for stats
+
+// Thermal–synoptic coupling: full drive runs at ~ms on a steep slope; light
+// synoptic air (< calmMs) leaves it intact, strong wind (washMs+) to floor.
+export const THERMAL_COUPLING = { ms: 3.2, calmMs: 4.0, washMs: 9.0, floor: 0.25 };
 
 function patchCenter(bounds) {
   let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
@@ -94,8 +94,7 @@ const smoothstep = (k) => k * k * (3 - 2 * k);
 // Daytime drive: sunlit insolation or pooled shaded drainage; fog damps.
 function dayDriveAt(i, sun, shadow, lf, w) {
   const solarFactor = 1 - 0.85 * Math.pow(w.cloudCover, 1.5);
-  // Sun exposure rises quickly off the horizon (power curve) so first-lit facets
-  // read warm instead of staying cold until mid-morning. Noon exposure unchanged.
+  // Sun exposure rises quickly off the horizon (power curve) so first-lit facets read warm.
   const ramp = Math.pow(clamp01(sun.altitudeDeg / TWILIGHT_DEG), 0.55);
   let drive;
   if (shadow.lit[i] > 0) {
@@ -111,9 +110,8 @@ function dayDriveAt(i, sun, shadow, lf, w) {
   return drive;
 }
 
-// Thermal drive per pixel, in [-1, +1]. Night drainage blends into the daytime
-// field across the ±TWILIGHT_DEG band — the gradual dawn; the quick exposure ramp
-// lets the sunlit ridge reach full warmth by first light, so the ridge-top window reads.
+// Thermal drive per pixel, [-1, +1]: night drainage blends into the daytime
+// field across the ±TWILIGHT_DEG twilight band — the gradual dawn.
 function thermalDriveAt(i, sun, shadow, lf, w) {
   const night = NIGHT_KAT * (1 - 0.70 * w.cloudCover) * katPool(lf.rsp[i]);
   const alt = sun.altitudeDeg;
@@ -148,6 +146,10 @@ export function computeWindField(patch, env = {}) {
   const fromRad = w.windFromDeg * DEG;
   const synX = -Math.sin(fromRad), synY = Math.cos(fromRad); // east, south
 
+  // Light air leaves thermals intact; strong synoptic wind mixes them out.
+  const wash = smoothstep(clamp01((w.windSpeedMs - THERMAL_COUPLING.calmMs) / (THERMAL_COUPLING.washMs - THERMAL_COUPLING.calmMs)));
+  const thermScale = 1 - (1 - THERMAL_COUPLING.floor) * wash;
+
   const vx = new Float32Array(n);
   const vy = new Float32Array(n);
   const speed = new Float32Array(n);
@@ -167,8 +169,8 @@ export function computeWindField(patch, env = {}) {
       const slopeSin = Math.sin(slopeDeg[i] * DEG);
 
       // Slope-coupled thermal vector: positive drive pushes upslope.
-      let tvx = ux * slopeSin * drive;
-      let tvy = uy * slopeSin * drive;
+      let tvx = ux * slopeSin * drive * THERMAL_COUPLING.ms * thermScale;
+      let tvy = uy * slopeSin * drive * THERMAL_COUPLING.ms * thermScale;
 
       // Draw channelization during katabatic drainage on DRAW pixels.
       if (drive < 0 && classes[i] === LANDFORM.DRAW) {
@@ -193,8 +195,7 @@ export function computeWindField(patch, env = {}) {
       // Synoptic wind: exposure/shelter, tangent projection, lee shelter.
       let sx = synX, sy = synY;
       if (slopeDeg[i] > TANGENT_LO) {
-        // Project onto the slope tangent plane so flow wraps around spurs;
-        // normal ∝ (-ux·tan(slope), uy·tan(slope), 1).
+        // Project onto the slope tangent plane so flow wraps around spurs.
         const tanS = Math.tan(slopeDeg[i] * DEG);
         const nx = -ux * tanS, ny = uy * tanS;
         const inv = 1 / Math.sqrt(nx * nx + ny * ny + 1);
@@ -235,8 +236,7 @@ export function computeWindField(patch, env = {}) {
     }
   }
 
-  const computeMs =
-    (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+  const computeMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
   return {
     width, height, metersPerPixel: mpp, vx, vy, speed, thermalDrive,
     stats: {
