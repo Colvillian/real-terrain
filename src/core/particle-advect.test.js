@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createParticlePool, stepParticles, readTrail, TRAIL } from './particle-advect.js';
+import { createParticlePool, stepParticles, readTrail, TRAIL, WOBBLE_THRESHOLD } from './particle-advect.js';
 
 function makeField(w, h, mpp, vx, vy = 0, drive = 0) {
   const n = w * h;
@@ -191,4 +191,54 @@ test('tail history bends along a curved path (not a straight stick)', () => {
     maxDev = Math.max(maxDev, Math.abs(px * dy - py * dx) / len);
   }
   assert.ok(maxDev > 1e-3, `tail bends along the arc: deviation ${maxDev}`);
+});
+
+// --- Turbulent wobble ------------------------------------------------------
+
+function wobbleField(turbValue) {
+  const field = makeField(32, 32, 10, 2); // uniform eastward flow, 2 m/s
+  field.turbulence = new Float32Array(32 * 32).fill(turbValue);
+  return field;
+}
+
+function runPool(field, seed, steps, dt = 0.05) {
+  const pool = createParticlePool(64, seed);
+  for (let s = 0; s < steps; s++) {
+    stepParticles(pool, field, dt, { speedScale: 2, maxAgeSec: 100, trailEvery: 6 });
+  }
+  return pool;
+}
+
+test('wobble: above threshold particles oscillate perpendicular, zero net drift', () => {
+  const field = wobbleField(1);
+  const plain = makeField(32, 32, 10, 2); // same flow, no turbulence map
+  const wob = runPool(field, 42, 200);
+  const still = runPool(plain, 42, 200);
+  let maxDev = 0, sumDev = 0, maxXDev = 0;
+  for (let i = 0; i < 64; i++) {
+    const dy = wob.y[i] - still.y[i];
+    maxDev = Math.max(maxDev, Math.abs(dy));
+    maxXDev = Math.max(maxXDev, Math.abs(wob.x[i] - still.x[i]));
+    sumDev += dy;
+  }
+  assert.ok(maxDev > 1e-5, `wobble visible: ${maxDev}`);
+  assert.equal(maxXDev, 0, 'pure eastward flow: wobble is purely perpendicular');
+  assert.ok(Math.abs(sumDev / 64) < 1e-3, `zero net drift: ${sumDev / 64}`);
+});
+
+test('wobble: below threshold positions are bit-for-bit identical', () => {
+  const field = wobbleField(WOBBLE_THRESHOLD - 0.15);
+  const plain = makeField(32, 32, 10, 2);
+  const a = runPool(field, 7, 120);
+  const b = runPool(plain, 7, 120);
+  assert.deepEqual(a.x, b.x);
+  assert.deepEqual(a.y, b.y);
+});
+
+test('wobble: deterministic per seed and field time', () => {
+  const field = wobbleField(0.8);
+  const a = runPool(field, 99, 150);
+  const b = runPool(field, 99, 150);
+  assert.deepEqual(a.x, b.x);
+  assert.deepEqual(a.y, b.y);
 });
