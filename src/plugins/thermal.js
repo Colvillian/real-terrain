@@ -2,12 +2,15 @@
 // MapLibre, no window. Input: TerrainPatch + { date, weather, shadow? }.
 // Output: { id: 'thermal', overlayRGBA, vectorField, meta }.
 //
-// The heatmap is colored from the coupled diurnal wind field's thermalDrive:
-// warm amber/red for active anabatic upslope, cool cyan/indigo for katabatic
-// drainage and rain downdrafts, muted/transparent near the neutral
-// transition. Landforms come from the shared WeakMap cache in landforms.js
-// and shadows are cached per (patch, sun), so time/weather scrubs never
-// recompute geometry — only the cheap O(W·H) field solve runs per frame.
+// The heatmap is a diverging thermal-drive ramp colored from the coupled
+// diurnal wind field's thermalDrive: warm gold -> amber -> burnt orange/red
+// for active anabatic upslope, cyan-blue -> deep indigo for katabatic
+// drainage and rain downdrafts, fully transparent inside a small deadband
+// around zero so Topo contours and satellite imagery stay crisp where
+// thermal forcing is weak. Landforms come from the shared WeakMap cache in
+// landforms.js and shadows are cached per (patch, sun), so time/weather
+// scrubs never recompute geometry — only the cheap O(W·H) field solve runs
+// per frame.
 
 import { sunPosition } from '../core/sun-ephemeris.js';
 import { computeShadowMask } from '../core/shadow-cast.js';
@@ -27,9 +30,11 @@ function patchCenter(bounds) {
   return { lat: (n + s) / 2, lon: (w + e) / 2 };
 }
 
-// Resolve the sun: precomputed weather.sun wins; legacy weather.sunAzimuth/
-// sunAltitude are converted; otherwise compute from date + patch center.
-function resolveSun(patch, { date, weather }) {
+// Resolve the sun: an explicit env.sun wins; then precomputed weather.sun;
+// legacy weather.sunAzimuth/sunAltitude are converted; otherwise compute
+// from date + patch center.
+function resolveSun(patch, { date, weather, sun }) {
+  if (sun) return sun;
   if (weather?.sun) return weather.sun;
   if (weather?.sunAzimuth != null && weather?.sunAltitude != null) {
     const az = weather.sunAzimuth * DEG;
@@ -61,39 +66,62 @@ function getShadow(patch, sun) {
   return entry.shadow;
 }
 
-// Heatmap ramps: positive drive amber -> red-orange, negative cyan -> indigo.
-const WARM_LO = [255, 186, 84];
-const WARM_HI = [255, 84, 44];
-const COOL_LO = [96, 208, 228];
-const COOL_HI = [92, 100, 224];
-const NEUTRAL = 0.06;   // |drive| below this fades to transparent
-const ALPHA_MAX = 215;
+// Diverging thermal-drive ramp, tuned to drape over Topo, Hybrid, and LiDAR:
+//   positive drive: warm gold -> amber -> burnt orange/red (anabatic heating)
+//   negative drive: cyan-blue -> deep blue -> deep indigo (katabatic chill)
+//   |drive| <= THERMAL_DEAD: fully transparent — a small deadband around
+//   zero keeps contours and imagery crisp where thermal forcing is weak.
+//   Alpha scales smoothly with intensity across the whole ramp.
+const WARM_STOPS = [
+  [255, 200, 96],   // warm gold (weak heating)
+  [255, 148, 48],   // amber (moderate heating)
+  [226, 68, 38],    // burnt orange/red (strong anabatic drive)
+];
+const COOL_STOPS = [
+  [96, 204, 236],   // cyan-blue (weak drainage)
+  [72, 128, 228],   // deep blue (moderate drainage)
+  [88, 88, 216],    // deep indigo (strong katabatic / rain chill)
+];
+export const THERMAL_DEAD = 0.05; // |drive| at or below this renders alpha 0
+const ALPHA_MAX = 220;
+
+// Piecewise-linear 3-stop ramp; t in [0, 1].
+function ramp3(stops, t) {
+  const seg = t < 0.5 ? 0 : 1;
+  const k = t < 0.5 ? t * 2 : (t - 0.5) * 2;
+  const a = stops[seg];
+  const b = stops[seg + 1];
+  return [
+    a[0] + (b[0] - a[0]) * k,
+    a[1] + (b[1] - a[1]) * k,
+    a[2] + (b[2] - a[2]) * k,
+  ];
+}
 
 function colorize(thermalDrive, out) {
   for (let i = 0; i < thermalDrive.length; i++) {
     const d = thermalDrive[i];
     const j = i * 4;
     const mag = Math.abs(d);
-    if (mag <= NEUTRAL) { out[j + 3] = 0; continue; } // neutral transition
-    const t = (mag - NEUTRAL) / (1 - NEUTRAL);
-    const lo = d > 0 ? WARM_LO : COOL_LO;
-    const hi = d > 0 ? WARM_HI : COOL_HI;
-    out[j] = lo[0] + (hi[0] - lo[0]) * t;
-    out[j + 1] = lo[1] + (hi[1] - lo[1]) * t;
-    out[j + 2] = lo[2] + (hi[2] - lo[2]) * t;
-    out[j + 3] = Math.min(ALPHA_MAX, ALPHA_MAX * (mag - NEUTRAL) / 0.5);
+    if (mag <= THERMAL_DEAD) { out[j + 3] = 0; continue; } // neutral deadband
+    const t = (mag - THERMAL_DEAD) / (1 - THERMAL_DEAD);
+    const [r, g, b] = ramp3(d > 0 ? WARM_STOPS : COOL_STOPS, t);
+    out[j] = r;
+    out[j + 1] = g;
+    out[j + 2] = b;
+    out[j + 3] = ALPHA_MAX * t; // smooth alpha from the deadband edge to full
   }
 }
 
-export function thermalPlugin(patch, { date, weather, shadow } = {}) {
+export function thermalPlugin(patch, { date, weather, shadow, sun } = {}) {
   const { width, height } = patch;
-  const sun = resolveSun(patch, { date, weather });
+  const sunResolved = resolveSun(patch, { date, weather, sun });
   const wasCached = landformCache.has(patch);
   const lfEntry = getLandformAnalysis(patch);
-  const shadowMask = shadow ?? getShadow(patch, sun);
+  const shadowMask = shadow ?? getShadow(patch, sunResolved);
 
   const field = computeWindField(patch, {
-    sun,
+    sun: sunResolved,
     shadow: shadowMask,
     landforms: lfEntry.analysis,
     weather,
@@ -108,7 +136,7 @@ export function thermalPlugin(patch, { date, weather, shadow } = {}) {
     overlayRGBA,
     vectorField: field,
     meta: {
-      sun: { altitudeDeg: sun.altitudeDeg, azimuthDeg: sun.azimuthDeg },
+      sun: { altitudeDeg: sunResolved.altitudeDeg, azimuthDeg: sunResolved.azimuthDeg },
       weather: resolveWeather(weather),
       stats: field.stats,
       // Geometry cost of THIS call: 0 when cached analyses were reused.
