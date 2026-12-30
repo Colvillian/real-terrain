@@ -99,7 +99,8 @@ export class MapLibreAdapter extends ViewportAdapter {
     if (this.map.getSource(id)) this.map.removeSource(id);
   }
 
-  // Bonus: real 3D relief. raster-dem (Terrarium) + pitched terrain.
+  // Bonus: real 3D relief. raster-dem (Terrarium) + pitched terrain, plus a
+  // hillshade pass so the relief reads against the dark background.
   _addDem() {
     if (this.map.getSource('dem')) return;
     this.map.addSource('dem', {
@@ -108,6 +109,17 @@ export class MapLibreAdapter extends ViewportAdapter {
       encoding: 'terrarium',
       maxzoom: 14,
     });
+    this.map.addLayer({
+      id: 'hillshade',
+      type: 'hillshade',
+      source: 'dem',
+      paint: {
+        'hillshade-exaggeration': 0.55,
+        'hillshade-shadow-color': 'rgba(8, 12, 28, 0.6)',
+        'hillshade-highlight-color': 'rgba(255, 238, 205, 0.7)',
+        'hillshade-accent-color': 'rgba(130, 150, 200, 0.4)',
+      },
+    });
     this.map.setTerrain({ source: 'dem', exaggeration: 1.0 });
   }
 
@@ -115,7 +127,11 @@ export class MapLibreAdapter extends ViewportAdapter {
   // Drape the FlowCanvas over the 3D DEM as an animated canvas raster source,
   // positioned above the active overlay layer.
   setFlowField(field, bounds) {
-    this._flow = this._flow ?? new FlowCanvas();
+    this._flow = this._flow ?? new FlowCanvas({
+      // Animated canvas sources only re-read their canvas when the map
+      // renders; an idle map would freeze the trails. Repaint each frame.
+      onFrame: () => this.map.triggerRepaint(),
+    });
     this._flow.setField(field);
     const pending = { field, bounds };
     this._pendingFlow = pending;
@@ -139,9 +155,29 @@ export class MapLibreAdapter extends ViewportAdapter {
         source: 'flow',
         paint: { 'raster-opacity': 0.95 },
       });
+      this._forceFlowMipmaps();
     }
     this.setFlowVisible(this._flowVisible);
     this.map.moveLayer('flow'); // particles on top of overlays + terrain
+  }
+
+  // MapLibre binds canvas-source textures with min filter
+  // LINEAR_MIPMAP_NEAREST. A 512×512 canvas with no mipmap chain is an
+  // incomplete texture and samples as opaque black, hiding the terrain.
+  // Force useMipmap on every upload so the chain stays fresh.
+  _forceFlowMipmaps() {
+    const src = this.map.getSource('flow');
+    const origPrepare = src.prepare.bind(src);
+    src.prepare = (...args) => {
+      const result = origPrepare(...args);
+      const tex = src.texture;
+      if (tex && !tex._mipWrapped) {
+        tex._mipWrapped = true;
+        const origUpdate = tex.update.bind(tex);
+        tex.update = (img, opts) => origUpdate(img, { ...opts, useMipmap: true });
+      }
+      return result;
+    };
   }
 
   setFlowVisible(visible) {

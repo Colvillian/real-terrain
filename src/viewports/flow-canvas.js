@@ -11,9 +11,13 @@ import { createParticlePool, stepParticles } from '../core/particle-advect.js';
 
 const SIZE = 512;
 const PARTICLES = 1500;
-const SPEED_SCALE = 2.2;   // visual multiplier over physical m/s
+// Visual multiplier over physical m/s. At Kettle Crest scale (mpp ~14,
+// 512 px ≈ 7.3 km) a 3 m/s wind is only ~0.2 px/frame, so particles would
+// read as dots; 320× gives ~52 px/s streaks that survive the fade.
+const SPEED_SCALE = 320;
 const MAX_DT = 0.05;       // s: clamp after tab stalls
 const STALL = 0.05;        // m/s: respawn threshold
+const TRAIL_FADE = 0.12;   // destination-out alpha per frame (~18-frame tails)
 
 function ramp(lo, hi, steps = 7) {
   const out = [];
@@ -40,7 +44,10 @@ function trailColor(thermal, speed) {
 }
 
 export class FlowCanvas {
-  constructor() {
+  // onFrame (optional): called after every drawn frame. The MapLibre adapter
+  // uses it to triggerRepaint() so the animated canvas source re-reads even
+  // while the map is otherwise idle.
+  constructor({ onFrame } = {}) {
     this.canvas = document.createElement('canvas');
     this.canvas.width = SIZE;
     this.canvas.height = SIZE;
@@ -48,6 +55,7 @@ export class FlowCanvas {
     this.pool = createParticlePool(PARTICLES, 20261015);
     this.field = null;
     this.visible = false;
+    this._onFrame = onFrame ?? null;
     this._raf = 0;
     this._last = 0;
     this._tick = this._tick.bind(this);
@@ -88,6 +96,7 @@ export class FlowCanvas {
     this._last = now;
     stepParticles(this.pool, this.field, dt, { speedScale: SPEED_SCALE, stallSpeed: STALL });
     this._draw();
+    if (this._onFrame) this._onFrame();
     this._raf = requestAnimationFrame(this._tick);
   }
 
@@ -95,11 +104,11 @@ export class FlowCanvas {
     const { ctx, pool } = this;
     // Fade previous trails toward transparent (keeps empty space clear).
     ctx.globalCompositeOperation = 'destination-out';
-    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillStyle = `rgba(0,0,0,${TRAIL_FADE})`;
     ctx.fillRect(0, 0, SIZE, SIZE);
     // Additive streamline segments prev -> current.
     ctx.globalCompositeOperation = 'lighter';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.6;
     ctx.lineCap = 'round';
     const { x, y, prevX, prevY, thermal, speed } = pool;
     for (let i = 0; i < pool.count; i++) {
