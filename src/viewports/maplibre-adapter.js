@@ -117,6 +117,7 @@ export class MapLibreAdapter extends ViewportAdapter {
       source: 'dem',
       paint: {
         'hillshade-exaggeration': 0.55,
+        'hillshade-illumination-anchor': 'map',
         'hillshade-shadow-color': 'rgba(8, 12, 28, 0.6)',
         'hillshade-highlight-color': 'rgba(255, 238, 205, 0.7)',
         'hillshade-accent-color': 'rgba(130, 150, 200, 0.4)',
@@ -207,7 +208,15 @@ export class MapLibreAdapter extends ViewportAdapter {
     if (this._flow) this._flow.setVisible(visible);
     if (this._ready && this.map.getLayer('flow')) {
       this.map.setLayoutProperty('flow', 'visibility', visible ? 'visible' : 'none');
+      // Nudge the canvas source whenever Flow is on; never paused by Time.
+      const src = this.map.getSource('flow');
+      src?.play?.();
     }
+  }
+
+  // Compass dial click: snap the camera back to true north.
+  resetNorth() {
+    this.map.easeTo({ bearing: 0, duration: 250 });
   }
 
   // Tear everything down: pause the particle loop, drop the flow source.

@@ -11,6 +11,7 @@ modules with no build step and deploys directly to GitHub Pages.
 src/
   core/        pure-math modules (terrain math, utilities)
   plugins/     science plugins that compute thermal overlays
+  hud/         DOM widgets (sun compass dial, playback clock, weather drawer)
   viewports/   viewport abstraction
     adapter.js            the viewport contract
     maplibre-adapter.js   MapLibre GL JS implementation

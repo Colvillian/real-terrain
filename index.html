@@ -86,11 +86,13 @@
     #hud-wx-readout b { color: #e8edfb; font-weight: 600; }
     /* Sun compass row. */
     #hud .sun-row { align-items: center; gap: 10px; margin: 7px 0 2px; }
-    #hud-sun { flex: none; }
+    #hud-sun { flex: none; cursor: pointer; }
     #hud-sun .card {
       fill: #8fa0c4; font: 600 9px system-ui, sans-serif;
       text-anchor: middle;
     }
+    #hud-sun.night #hud-sun-arrow line { stroke: #8fa0c4; }
+    #hud-sun.night #hud-sun-orb { fill: #b9c4dd; }
     #hud .sun-meta {
       color: #8fa0c4; font-size: 10px; line-height: 1.4;
     }
@@ -189,11 +191,11 @@
           <text class="card" x="-30" y="3.5">W</text>
           <g id="hud-sun-arrow">
             <line x1="0" y1="-4" x2="0" y2="-18" stroke="#ffd166" stroke-width="2.5" stroke-linecap="round" />
-            <circle cx="0" cy="-18" r="3.5" fill="#ffd166" />
+            <circle id="hud-sun-orb" cx="0" cy="-18" r="5" fill="#ffd166" />
           </g>
         </g>
       </svg>
-      <div class="sun-meta">Sun azimuth<br /><b id="hud-sun-az">—</b></div>
+      <div class="sun-meta">Sun from <b id="hud-sun-az">—</b><br /><b id="hud-sun-el">—</b></div>
     </div>
     <div id="hud-readout">
       <b id="hud-local-time">08:30</b>

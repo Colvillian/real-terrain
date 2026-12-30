@@ -1,6 +1,6 @@
 // src/app.js — application glue. Wires core math + plugins into the viewport
-// and drives the floating HUD (time/overlay/weather/flow). This is the only
-// module that touches the DOM; core/ and plugins/ stay pure.
+// and drives the floating HUD. This is the only module that touches the DOM;
+// core/ and plugins/ stay pure. HUD widgets live in src/hud/.
 
 import { MapLibreAdapter } from './viewports/maplibre-adapter.js';
 import { makeTerrainPatch, synthElevation } from './core/terrain.js';
@@ -13,7 +13,9 @@ import { thermalPlugin } from './plugins/thermal.js';
 import { getLandformAnalysis } from './plugins/landforms.js';
 import { loadDem } from './data/dem-loader.js';
 import { boundsToCorners } from './data/terrarium.js';
-import { fetchWeatherForPatch } from './data/weather-loader.js';
+import { SunCompass } from './hud/sun-compass.js';
+import { Playback, nextSlot } from './hud/playback.js';
+import { wireWeather, MPH } from './hud/weather.js';
 
 // Real mountain test box (Kettle Crest / NE WA). Easy to swap.
 export const DEFAULT_BOUNDS = { west: -118.42, south: 48.62, east: -118.32, north: 48.69 };
@@ -53,26 +55,14 @@ viewport.setTerrainPatch(patch);
 register({ id: 'shadows', run: shadowsPlugin });
 register({ id: 'thermal', run: thermalPlugin });
 
-// --- Weather state (SI internally; UI converts) -----------------------------
-const MPH = 0.44704;          // 1 mph in m/s
-const MS_TO_MPH = 1 / MPH;
-const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+// --- Weather state (SI internally; HUD converts) -----------------------------
 const weather = {
   windSpeedMs: 3.0, windFromDeg: 270, cloudCover: 0.15,
-  precipMmHr: 0, tempC: 12, dewpointC: 5,
+  precipMmHr: 0, tempC: 12, dewpointC: 5, source: 'default',
 };
-let weatherSource = 'default';
 let flowVisible = true;
 
-const PRESETS = {
-  clear: { cloudCover: 0.05, precipMmHr: 0 },
-  broken: { cloudCover: 0.5, precipMmHr: 0 },
-  overcast: { cloudCover: 1, precipMmHr: 0 },
-  fog: { cloudCover: 0.1, precipMmHr: 0, tempC: 12, dewpointC: 10.5, windSpeedMs: 2.0 },
-  rain: { cloudCover: 0.9, precipMmHr: 5 },
-};
-
-// --- HUD -------------------------------------------------------------------
+// --- HUD refs ----------------------------------------------------------------
 const hud = {
   date: document.getElementById('hud-date'),
   time: document.getElementById('hud-time'),
@@ -104,26 +94,14 @@ const hud = {
   wxMax: document.getElementById('hud-wx-max'),
   wxUp: document.getElementById('hud-wx-up'),
   wxDown: document.getElementById('hud-wx-down'),
+  sun: document.getElementById('hud-sun'),
   sunRing: document.getElementById('hud-sun-ring'),
   sunArrow: document.getElementById('hud-sun-arrow'),
+  sunOrb: document.getElementById('hud-sun-orb'),
   sunAz: document.getElementById('hud-sun-az'),
+  sunEl: document.getElementById('hud-sun-el'),
   play: document.getElementById('hud-play'),
 };
-
-const compassLabel = (deg) =>
-  `${Math.round(deg)}° ${COMPASS[Math.round(deg / 45) % 8]}`;
-
-function syncWeatherUi() {
-  hud.wind.value = Math.round(weather.windSpeedMs / MPH);
-  hud.windLabel.textContent = `${hud.wind.value} mph`;
-  hud.windFrom.value = weather.windFromDeg;
-  hud.windFromLabel.textContent = compassLabel(weather.windFromDeg);
-  hud.clouds.value = Math.round(weather.cloudCover * 100);
-  hud.cloudsLabel.textContent = `${hud.clouds.value}%`;
-  hud.rain.value = weather.precipMmHr;
-  hud.rainLabel.textContent = weather.precipMmHr.toFixed(1);
-  hud.wxBadge.textContent = weatherSource;
-}
 
 // Landform overlay state + per-mode legend swatches.
 let landformMode = 'composite';
@@ -204,9 +182,8 @@ function render() {
   viewport.setFlowField(field, patch.bounds);
 
   // Landform sub-row only while the Landforms overlay is active.
-  const lfActive = overlay === 'landforms';
-  hud.lfRow.hidden = !lfActive;
-  hud.lfLegendRow.hidden = !lfActive;
+  hud.lfRow.hidden = overlay !== 'landforms';
+  hud.lfLegendRow.hidden = overlay !== 'landforms';
 
   const label = fmtSlot(Number(hud.time.value));
   hud.timeLabel.textContent = label;
@@ -215,15 +192,14 @@ function render() {
   hud.az.textContent = sun.azimuthDeg.toFixed(1);
   hud.el.textContent = sun.altitudeDeg.toFixed(1);
   hud.ms.textContent = ms.toFixed(1);
-  hud.wxMean.textContent = (field.stats.meanSpeedMs * MS_TO_MPH).toFixed(1);
-  hud.wxMax.textContent = (field.stats.maxSpeedMs * MS_TO_MPH).toFixed(1);
+  hud.wxMean.textContent = (field.stats.meanSpeedMs / MPH).toFixed(1);
+  hud.wxMax.textContent = (field.stats.maxSpeedMs / MPH).toFixed(1);
   hud.wxUp.textContent = field.stats.upslopePct.toFixed(0);
   hud.wxDown.textContent = field.stats.downslopePct.toFixed(0);
 
-  // Sun-synced relief lighting + compass needle.
+  // Sun-synced relief lighting + compass needle/orb.
   viewport.setHillshadeIllumination(sun.azimuthDeg);
-  hud.sunArrow.setAttribute('transform', `rotate(${sun.azimuthDeg.toFixed(1)})`);
-  hud.sunAz.textContent = `${Math.round(sun.azimuthDeg)}°`;
+  compass.setSun(sun.azimuthDeg, sun.altitudeDeg);
 }
 
 // rAF-throttle: drag events collapse into one render per frame.
@@ -235,89 +211,29 @@ function schedule() {
 for (const el of [hud.date, hud.time, hud.overlay, hud.opacity]) {
   el.addEventListener('input', schedule);
 }
+// Manual slider drag stops ONLY the clock; particles keep flowing.
+hud.time.addEventListener('input', () => playback.stop());
 
-// Weather sliders: update SI state, labels, and re-render.
-hud.wind.addEventListener('input', () => {
-  weather.windSpeedMs = Number(hud.wind.value) * MPH;
-  syncWeatherUi();
-  schedule();
+const compass = new SunCompass({
+  svg: hud.sun, ring: hud.sunRing, arrow: hud.sunArrow, orb: hud.sunOrb,
+  azLabel: hud.sunAz, elLabel: hud.sunEl,
+  onResetNorth: () => viewport.resetNorth(),
 });
-hud.windFrom.addEventListener('input', () => {
-  weather.windFromDeg = Number(hud.windFrom.value);
-  syncWeatherUi();
-  schedule();
-});
-hud.clouds.addEventListener('input', () => {
-  weather.cloudCover = Number(hud.clouds.value) / 100;
-  syncWeatherUi();
-  schedule();
-});
-hud.rain.addEventListener('input', () => {
-  weather.precipMmHr = Number(hud.rain.value);
-  syncWeatherUi();
-  schedule();
+viewport.onBearingChange((bearing) => compass.setBearing(bearing));
+
+// Diurnal playback: +15 min per tick, self-rescheduling guard inside.
+const playback = new Playback({
+  button: hud.play,
+  onTick: () => { hud.time.value = String(nextSlot(Number(hud.time.value))); render(); },
 });
 
-// Presets: apply a sky/rain state, or fetch live Open-Meteo weather.
-async function fetchLiveWeather() {
-  hud.wxBadge.textContent = 'loading…';
-  const w = await fetchWeatherForPatch(patch, buildDate());
-  for (const k of ['windSpeedMs', 'windFromDeg', 'cloudCover', 'precipMmHr', 'tempC', 'dewpointC']) {
-    weather[k] = w[k];
-  }
-  weatherSource = w.source;
-  syncWeatherUi();
-  schedule();
-}
-for (const btn of hud.wxPresets.querySelectorAll('button')) {
-  btn.addEventListener('click', () => {
-    if (btn.dataset.preset === 'live') { fetchLiveWeather(); return; }
-    Object.assign(weather, PRESETS[btn.dataset.preset]);
-    syncWeatherUi();
-    schedule();
-  });
-}
+wireWeather(hud, weather, { patch, getDate: buildDate, schedule });
 
 // Flow pill: toggle the particle layer.
 hud.flow.addEventListener('click', () => {
   flowVisible = !flowVisible;
   hud.flow.classList.toggle('on', flowVisible);
   viewport.setFlowVisible(flowVisible);
-});
-
-// Sun compass ring counter-rotates with the map bearing so N stays true north.
-viewport.onBearingChange((bearing) => {
-  hud.sunRing.setAttribute('transform', `rotate(${(-bearing).toFixed(1)})`);
-});
-
-// Diurnal playback: step the 15-min slider through a full day, looping.
-const PLAY_STEP_MS = 120;
-let playTimer = 0;
-function setPlaying(on) {
-  if (on && !playTimer) {
-    playTimer = setInterval(() => {
-      hud.time.value = String((Number(hud.time.value) + 1) % 96);
-      render();
-    }, PLAY_STEP_MS);
-    hud.play.textContent = '❚❚';
-    hud.play.title = 'Pause playback';
-  } else if (!on && playTimer) {
-    clearInterval(playTimer);
-    playTimer = 0;
-    hud.play.textContent = '▶';
-    hud.play.title = 'Play through the day';
-  }
-  hud.play.classList.toggle('on', Boolean(playTimer));
-  hud.play.setAttribute('aria-pressed', String(Boolean(playTimer)));
-}
-hud.play.addEventListener('click', () => setPlaying(!playTimer));
-
-// Weather & Wind drawer.
-hud.wxToggle.addEventListener('click', () => {
-  const open = hud.wx.hidden;
-  hud.wx.hidden = !open;
-  hud.wxToggle.textContent = `${open ? '▾' : '▸'} Weather & Wind`;
-  hud.wxToggle.setAttribute('aria-expanded', String(open));
 });
 
 // Landform mode buttons: switch mode, refresh legend, re-render.
@@ -335,9 +251,8 @@ renderLandformLegend();
 
 // Align weather state with the initial slider values, then first render.
 weather.windSpeedMs = Number(hud.wind.value) * MPH;
-syncWeatherUi();
 render();
 window.addEventListener('resize', () => viewport.resize());
 
 // Debug/audit handle (harmless in production; used by console checks).
-window.__rt = { viewport, patch, weather };
+window.__rt = { viewport, patch, weather, compass, playback };

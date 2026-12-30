@@ -6,6 +6,10 @@
 //   cool cyan   = katabatic drainage / rain downdraft
 //   silver      = strong synoptic ridge wind
 // The loop pauses cleanly while the tab is hidden or the flow is toggled off.
+// It is fully decoupled from the Time Play/Pause clock: wind streams keep
+// advecting continuously whenever Flow is On, and setField() swaps the vector
+// field in place (the particle pool is never reset) so streams bend and
+// reverse smoothly instead of blinking.
 
 import { createParticlePool, stepParticles } from '../core/particle-advect.js';
 
@@ -108,7 +112,7 @@ export class FlowCanvas {
     ctx.fillRect(0, 0, SIZE, SIZE);
     // Additive streamline segments prev -> current.
     ctx.globalCompositeOperation = 'lighter';
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.8;
     ctx.lineCap = 'round';
     const { x, y, prevX, prevY, thermal, speed } = pool;
     for (let i = 0; i < pool.count; i++) {
