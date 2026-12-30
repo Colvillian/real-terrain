@@ -54,11 +54,11 @@ viewport.setTerrainPatch(patch);
 
 register({ id: 'shadows', run: shadowsPlugin });
 
-// --- Layer state: three independent toggles. Startup defaults: Shadows On,
-// Flow On, Ridges Off so the view opens cleanly on the curved swimming wind
-// particles. Shadows gates the shadow wash + its opacity row; Flow and Ridges
-// are pure viewport visibility toggles (ridges are static patch geometry).
-const layers = { shadows: true, flow: true, ridges: false };
+// --- Layer state: two independent toggles. Startup defaults: Shadows On and
+// Flow On so the view opens cleanly on the curved swimming wind particles.
+// Shadows gates the shadow wash + its opacity row; Flow is a pure viewport
+// visibility toggle over the wind-field solve.
+const layers = { shadows: true, flow: true };
 
 // --- Weather state (SI internally; HUD converts) -----------------------------
 const weather = {
@@ -76,7 +76,6 @@ const hud = {
   play: document.getElementById('hud-play'),
   shadows: document.getElementById('hud-shadows'),
   flow: document.getElementById('hud-flow'),
-  ridges: document.getElementById('hud-ridges'),
   opacityRow: document.getElementById('hud-opacity-row'),
   opacity: document.getElementById('hud-opacity'),
   opacityLabel: document.getElementById('hud-opacity-label'),
@@ -151,7 +150,7 @@ function render() {
     viewport.removeOverlay('shadows');
   }
 
-  // One wind-field solve drives the particle ribbons; ridge crests are static.
+  // One wind-field solve drives the particle ribbons.
   const field = flowField(date);
   viewport.setFlowField(field, patch.bounds);
 
@@ -220,11 +219,6 @@ hud.flow.addEventListener('click', () => {
   layers.flow = !layers.flow;
   setPill(hud.flow, layers.flow);
   viewport.setFlowVisible(layers.flow);
-});
-hud.ridges.addEventListener('click', () => {
-  layers.ridges = !layers.ridges;
-  setPill(hud.ridges, layers.ridges);
-  viewport.setRidgesVisible(layers.ridges);
 });
 
 // Compact panel collapse: everything but the header row hides.

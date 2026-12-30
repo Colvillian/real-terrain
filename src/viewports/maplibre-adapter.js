@@ -1,7 +1,5 @@
 import { ViewportAdapter } from './adapter.js';
 import { FlowCanvas } from './flow-canvas.js';
-import { RidgeCanvas } from './ridge-canvas.js';
-import { extractRidgeLines } from '../core/ridges.js';
 import { BasemapStack } from './basemap-stack.js';
 import { ContourLayer } from './contour-layer.js';
 
@@ -26,9 +24,6 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._flow = null;          // FlowCanvas, created on first setFlowField
     this._flowVisible = true;
     this._pendingFlow = null;   // { field, bounds } queued until style load
-    this._ridges = null;        // RidgeCanvas, created on first setTerrainPatch
-    this._ridgesVisible = false; // Ridges start Off; the app pill owns it
-    this._ridgeBounds = null;   // patch bounds for the ridges image source
     this._hillshadeDir = null;  // sun-synced illumination direction (deg)
     this.map = new maplibregl.Map({
       container,
@@ -55,20 +50,13 @@ export class MapLibreAdapter extends ViewportAdapter {
       if (this.patch) this._fit();
       if (this._pendingOverlay) this._drawOverlay(this._pendingOverlay);
       if (this._pendingFlow) this._applyFlow(this._pendingFlow);
-      if (this._ridgeBounds) this._applyRidges();
       this._reorder();
     });
   }
 
   setTerrainPatch(patch) {
     this.patch = patch;
-    // Ridge crests are static patch geometry: extract the tiered centerlines
-    // once and redraw the draped canvas. Independent of the wind-field solve.
-    const { lines } = extractRidgeLines(patch);
-    this._ridges = this._ridges ?? new RidgeCanvas();
-    this._ridges.setLines(lines, patch.width, patch.height);
-    this._ridgeBounds = patch.bounds;
-    if (this._ready) { this._applyRidges(); this._fit(); }
+    if (this._ready) this._fit();
   }
 
   _fit() {
@@ -225,54 +213,18 @@ export class MapLibreAdapter extends ViewportAdapter {
     }
   }
 
-  // --- Ridge-crest centerlines ----------------------------------------------
-  // Same image-source path as the flow particles, but static geometry: drawn
-  // once per patch by RidgeCanvas, never on the animation loop.
-  _applyRidges() {
-    const src = this.map.getSource('ridges');
-    if (!src) {
-      this.map.addSource('ridges', {
-        type: 'image',
-        url: this._ridges.canvas.toDataURL('image/png'),
-        coordinates: this._ridgeBounds,
-      });
-      this.map.addLayer({
-        id: 'ridges',
-        type: 'raster',
-        source: 'ridges',
-        paint: { 'raster-opacity': 0.9 },
-      });
-    } else {
-      // Patch replaced after style load: refresh the draped image in place.
-      src.updateImage({ url: this._ridges.canvas.toDataURL('image/png') });
-    }
-    this.setRidgesVisible(this._ridgesVisible);
-    this._reorder();
-  }
-
-  setRidgesVisible(visible) {
-    this._ridgesVisible = visible;
-    if (this._ready && this.map.getLayer('ridges')) {
-      this.map.setLayoutProperty('ridges', 'visibility', visible ? 'visible' : 'none');
-    }
-  }
-
   // Compass dial click: snap the camera back to true north.
   resetNorth() {
     this.map.easeTo({ bearing: 0, duration: 250 });
   }
 
-  // Tear everything down: pause the particle loop, drop the flow + ridges sources.
+  // Tear everything down: pause the particle loop, drop the flow source.
   destroy() {
     if (this._flow) this._flow.destroy();
     this._flow = null;
-    if (this._ridges) this._ridges.destroy();
-    this._ridges = null;
     if (this._ready) {
       if (this.map.getLayer('flow')) this.map.removeLayer('flow');
       if (this.map.getSource('flow')) this.map.removeSource('flow');
-      if (this.map.getLayer('ridges')) this.map.removeLayer('ridges');
-      if (this.map.getSource('ridges')) this.map.removeSource('ridges');
     }
     this.map.remove();
   }

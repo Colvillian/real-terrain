@@ -6,7 +6,7 @@
 // both width and alpha to a hairline transparent tip. The tail is drawn
 // strictly from the recorded position history ring buffer, so it bends and
 // whips around ridges, saddles, and draws — never a rigid stick, never an
-// arrowhead (those live in ridge-canvas.js behind the Ridges pill).
+// arrowhead.
 //
 // Colour tracks local thermal drive: katabatic cyan #38bdf8 → neutral silver
 // #cbd5e1 → anabatic amber #fbbf24. The frame is cleared with clearRect every
@@ -145,7 +145,7 @@ export class FlowCanvas {
   // stored newest-first so the head sits at index 0; width and alpha taper per
   // segment down to a hairline transparent tip, so tails visibly bend and whip
   // as the airflow curves around ridges, saddles, and draws. No arrowheads
-  // here — those belong to ridge-canvas.js behind the Ridges pill.
+  // here — the tadpole shape is the whole vocabulary.
   _drawParticle(i) {
     const { ctx, pool, _pts: pts, _xs: xs, _ys: ys } = this;
     const n = readTrail(pool, i, pts);

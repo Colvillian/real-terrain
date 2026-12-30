@@ -111,7 +111,6 @@ export class BasemapStack {
       ...overlayIds,
       ...def.reference.map(layerId),
       'flow',
-      'ridges',
     ];
     for (const id of order) {
       if (this.map.getLayer(id)) this.map.moveLayer(id);
