@@ -36,6 +36,14 @@ export class MapLibreAdapter extends ViewportAdapter {
     });
     this.map.addControl(new maplibregl.NavigationControl(), 'top-right');
     this.map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
+    // Overlay frames are data URLs that cannot fail to load; the only error
+    // an image source ever fires is the AbortError from updateImage when a
+    // newer frame supersedes an in-flight load. MapLibre console-errors any
+    // ErrorEvent that reaches the top of the evented chain unlistened, so
+    // filter it here at the map and surface anything else verbatim.
+    this.map.on('error', (e) => {
+      if (!(e.error && e.error.name === 'AbortError')) console.error(e.error);
+    });
     // Style loads async; queue patch/overlay until it is ready.
     this.map.on('load', () => {
       this._ready = true;
