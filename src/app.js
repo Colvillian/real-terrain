@@ -60,7 +60,38 @@ const hud = {
   az: document.getElementById('hud-az'),
   el: document.getElementById('hud-el'),
   ms: document.getElementById('hud-ms'),
+  lfRow: document.getElementById('hud-landforms'),
+  lfLegendRow: document.getElementById('hud-lf-legend'),
+  lfLegend: document.getElementById('hud-lf-legend-items'),
+  lfModes: document.getElementById('hud-lf-modes'),
 };
+
+// Landform overlay state + per-mode legend swatches.
+let landformMode = 'composite';
+const LEGENDS = {
+  composite: [
+    ['Ridge', 'rgb(255,190,60)'],
+    ['Draw', 'rgb(64,214,224)'],
+    ['Bench', 'rgb(56,232,130)'],
+    ['Saddle', 'rgb(255,84,220)'],
+  ],
+  'slope-band': [
+    ['15–45% band', 'linear-gradient(90deg, rgb(255,196,80), rgb(80,220,140))'],
+  ],
+  aspect: [
+    ['N', 'rgb(70,130,230)'],
+    ['E', 'rgb(255,190,70)'],
+    ['S', 'rgb(235,90,50)'],
+    ['W', 'rgb(170,90,220)'],
+  ],
+};
+
+function renderLandformLegend() {
+  hud.lfLegend.innerHTML = LEGENDS[landformMode]
+    .map(([label, color]) =>
+      `<span><span class="sw" style="background:${color}"></span>${label}</span>`)
+    .join('');
+}
 
 const fmtSlot = (slot) =>
   `${String(Math.floor(slot / 4)).padStart(2, '0')}:${String((slot % 4) * 15).padStart(2, '0')}`;
@@ -76,7 +107,8 @@ function render() {
   const date = buildDate();
   const overlay = hud.overlay.value;
   const t0 = performance.now();
-  const out = overlay === 'off' ? null : run(overlay, patch, { date });
+  const out = overlay === 'off' ? null
+    : run(overlay, patch, overlay === 'landforms' ? { date, landformMode } : { date });
   const ms = performance.now() - t0;
 
   if (out) {
@@ -85,7 +117,13 @@ function render() {
   } else {
     viewport.removeOverlay('shadows');
     viewport.removeOverlay('thermal');
+    viewport.removeOverlay('landforms');
   }
+
+  // Landform sub-row only while the Landforms overlay is active.
+  const lfActive = overlay === 'landforms';
+  hud.lfRow.hidden = !lfActive;
+  hud.lfLegendRow.hidden = !lfActive;
 
   const label = fmtSlot(Number(hud.time.value));
   hud.timeLabel.textContent = label;
@@ -105,6 +143,19 @@ function schedule() {
 for (const el of [hud.date, hud.time, hud.overlay, hud.opacity]) {
   el.addEventListener('input', schedule);
 }
+
+// Landform mode buttons: switch mode, refresh legend, re-render.
+for (const btn of hud.lfModes.querySelectorAll('button')) {
+  btn.addEventListener('click', () => {
+    landformMode = btn.dataset.mode;
+    for (const b of hud.lfModes.querySelectorAll('button')) {
+      b.classList.toggle('on', b === btn);
+    }
+    renderLandformLegend();
+    schedule();
+  });
+}
+renderLandformLegend();
 
 render();
 window.addEventListener('resize', () => viewport.resize());

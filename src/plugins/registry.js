@@ -1,6 +1,8 @@
 // src/plugins/registry.js — minimal plugin registry. Pure JS: no DOM, no
 // MapLibre, no window. Plugins are (patch, env) => { id, overlayRGBA?, particles? }.
 
+import { landformsPlugin } from './landforms.js';
+
 const plugins = new Map();
 
 export function register(plugin) {
@@ -24,3 +26,6 @@ export function run(id, patch, env) {
   if (!plugin) throw new Error(`unknown plugin: ${id}`);
   return plugin.run(patch, env);
 }
+
+// Built-in landform overlay (Milestone 3).
+register({ id: 'landforms', run: landformsPlugin });

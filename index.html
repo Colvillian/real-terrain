@@ -41,6 +41,22 @@
       color: #9fb0d6; white-space: nowrap;
     }
     #hud-readout b { color: #e8edfb; font-weight: 600; }
+    #hud .seg { display: flex; gap: 4px; flex: 1; min-width: 0; }
+    #hud .seg button {
+      flex: 1; min-width: 0; padding: 2px 4px;
+      background: #1a2340; color: #8fa0c4;
+      border: 1px solid rgba(140, 160, 210, 0.3);
+      border-radius: 5px; font: inherit; font-size: 11px;
+      cursor: pointer;
+    }
+    #hud .seg button.on {
+      background: #2c3a63; color: #e8edfb;
+      border-color: rgba(160, 180, 230, 0.55);
+    }
+    #hud .legend { display: flex; align-items: center; gap: 6px;
+      flex-wrap: wrap; font-size: 10px; color: #8fa0c4; }
+    #hud .legend .sw { display: inline-block; width: 10px; height: 10px;
+      border-radius: 3px; margin-right: 2px; vertical-align: -1px; }
   </style>
 </head>
 <body>
@@ -61,8 +77,21 @@
       <select id="hud-overlay">
         <option value="thermal">Thermals</option>
         <option value="shadows" selected>Sun &amp; Shadows</option>
+        <option value="landforms">Landforms</option>
         <option value="off">Off</option>
       </select>
+    </div>
+    <div class="row" id="hud-landforms" hidden>
+      <label>Mode</label>
+      <div class="seg" id="hud-lf-modes">
+        <button type="button" data-mode="composite" class="on">Composite</button>
+        <button type="button" data-mode="slope-band">15–45% Band</button>
+        <button type="button" data-mode="aspect">Aspect</button>
+      </div>
+    </div>
+    <div class="row" id="hud-lf-legend" hidden>
+      <label>Legend</label>
+      <span class="legend" id="hud-lf-legend-items"></span>
     </div>
     <div class="row">
       <label for="hud-opacity">Opacity</label>
