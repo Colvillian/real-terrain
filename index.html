@@ -138,6 +138,24 @@
       border-radius: 6px; padding: 2px 7px; white-space: nowrap;
     }
     #hud-play { margin-left: 6px; padding: 2px 8px; }
+    /* Heat micro-legend: one unobtrusive line shown only while Heat is on.
+       The bar mirrors the plugin's diverging ramp — indigo/cyan drainage on
+       the left, transparent deadband in the middle, gold/amber/burnt heat on
+       the right. */
+    #hud-heat-legend {
+      display: flex; align-items: center; gap: 6px;
+      margin: 2px 0 4px; font-size: 10px; color: #8fa0c4;
+      white-space: nowrap;
+    }
+    #hud-heat-legend .legend-bar {
+      flex: 1; height: 6px; border-radius: 3px;
+      background: linear-gradient(90deg,
+        #5858d8 0%, #60ccec 34%, rgba(96, 204, 236, 0) 49%,
+        rgba(255, 200, 96, 0) 51%, #ffc860 66%, #e24426 100%);
+    }
+    /* The hidden attribute must beat the display:flex rules above (author
+       styles override the UA [hidden] rule), so restate it here, last. */
+    #hud [hidden] { display: none; }
   </style>
 </head>
 <body>
@@ -160,6 +178,7 @@
     <div class="row">
       <div class="pills">
         <button id="hud-shadows" class="pill on" type="button" title="Toggle shadow wash" aria-pressed="true">Shadows</button>
+        <button id="hud-heat" class="pill" type="button" title="Toggle thermal heat map" aria-pressed="false">Heat</button>
         <button id="hud-flow" class="pill on" type="button" title="Toggle airflow particles" aria-pressed="true">Flow</button>
       </div>
     </div>
@@ -174,9 +193,15 @@
       </div>
     </div>
     <div class="row" id="hud-opacity-row">
-      <label for="hud-opacity" title="Shadow overlay opacity">Opacity</label>
+      <label for="hud-opacity" title="Ground-wash opacity (Shadows or Heat)">Opacity</label>
       <input id="hud-opacity" type="range" min="0" max="100" step="1" value="56" />
       <span class="time-label" id="hud-opacity-label">56%</span>
+    </div>
+    <div id="hud-heat-legend" hidden
+         title="Thermal drive: cool drainage sinks vs hot sunlit upslopes">
+      <span>Cool Sink</span>
+      <span class="legend-bar"></span>
+      <span>Hot Upslope</span>
     </div>
     <div class="row">
       <button id="hud-wx-toggle" class="disclosure" type="button" aria-expanded="true">▾ Weather &amp; Wind</button>
