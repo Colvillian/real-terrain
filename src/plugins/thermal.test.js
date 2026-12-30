@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeTerrainPatch, synthElevation } from '../core/terrain.js';
 import { computeShadowMask } from '../core/shadow-cast.js';
-import { thermalPlugin, THERMAL_DEAD } from './thermal.js';
+import { thermalPlugin, smoothDrive, THERMAL_DEAD } from './thermal.js';
 import { getLandformAnalysis } from './landforms.js';
 
 const patch = makeTerrainPatch({
@@ -58,8 +58,9 @@ test('daytime sunlit pixels drive warm upslope; night drains cool', () => {
     weather: { sunAzimuth: 180, sunAltitude: 60, cloudCover: 0.05, windSpeedMs: 0 },
   });
   let warm = 0, posDrive = 0;
+  const daySmooth = smoothDrive(day.vectorField.thermalDrive, 16, 16);
   for (let i = 0; i < 256; i++) {
-    const d = day.vectorField.thermalDrive[i];
+    const d = daySmooth[i];
     if (d > 0.06) {
       posDrive++;
       const j = i * 4;
@@ -73,8 +74,9 @@ test('daytime sunlit pixels drive warm upslope; night drains cool', () => {
     weather: { cloudCover: 0.05, windSpeedMs: 0 },
   });
   let cool = 0, negDrive = 0;
+  const nightSmooth = smoothDrive(night.vectorField.thermalDrive, 16, 16);
   for (let i = 0; i < 256; i++) {
-    const d = night.vectorField.thermalDrive[i];
+    const d = nightSmooth[i];
     if (d < -0.06) {
       negDrive++;
       const j = i * 4;
@@ -107,14 +109,17 @@ test('explicit env.shadow matches the lazy shadow path exactly', () => {
 });
 
 test('near-zero thermal drive renders fully transparent', () => {
-  // Sweep the whole day: every pixel whose |drive| sits inside the deadband
-  // must paint alpha exactly 0, and the dawn/dusk terminator must exercise it.
+  // Sweep the whole day: every pixel whose |smoothed drive| sits inside the
+  // deadband must paint alpha exactly 0, and the dawn/dusk terminator must
+  // exercise it. The wash colorizes the blurred field, so the deadband test
+  // must read the same blurred values.
   let neutral = 0;
   for (let slot = 0; slot <= 95; slot++) {
     const date = new Date(2026, 9, 15, Math.floor(slot / 4), (slot % 4) * 15);
     const out = thermalPlugin(patch, { date, weather: { cloudCover: 0.1, windSpeedMs: 0 } });
+    const smooth = smoothDrive(out.vectorField.thermalDrive, 16, 16);
     for (let i = 0; i < 256; i++) {
-      if (Math.abs(out.vectorField.thermalDrive[i]) <= THERMAL_DEAD) {
+      if (Math.abs(smooth[i]) <= THERMAL_DEAD) {
         assert.equal(out.overlayRGBA[i * 4 + 3], 0, `slot ${slot} pixel ${i}`);
         neutral++;
       }
@@ -129,8 +134,9 @@ test('strong sunlit drive paints warm; strong night drainage paints cool', () =>
     weather: { sunAzimuth: 180, sunAltitude: 60, cloudCover: 0.05, windSpeedMs: 0 },
   });
   let warm = 0;
+  const daySmooth = smoothDrive(day.vectorField.thermalDrive, 16, 16);
   for (let i = 0; i < 256; i++) {
-    if (day.vectorField.thermalDrive[i] > 0.3) {
+    if (daySmooth[i] > 0.3) {
       const j = i * 4;
       assert.ok(day.overlayRGBA[j] > day.overlayRGBA[j + 2], 'warm paint is R > B');
       assert.ok(day.overlayRGBA[j + 3] > 0, 'warm paint has non-zero alpha');
@@ -144,8 +150,9 @@ test('strong sunlit drive paints warm; strong night drainage paints cool', () =>
     weather: { sunAzimuth: 180, sunAltitude: -15, cloudCover: 0.05, windSpeedMs: 0 },
   });
   let cool = 0;
+  const nightSmooth = smoothDrive(night.vectorField.thermalDrive, 16, 16);
   for (let i = 0; i < 256; i++) {
-    if (night.vectorField.thermalDrive[i] < -0.3) {
+    if (nightSmooth[i] < -0.3) {
       const j = i * 4;
       assert.ok(night.overlayRGBA[j + 2] > night.overlayRGBA[j], 'cool paint is B > R');
       assert.ok(night.overlayRGBA[j + 3] > 0, 'cool paint has non-zero alpha');
@@ -197,4 +204,47 @@ test('overcast, rain, and fog all cool the heat map vs clear midday', () => {
   }
   assert.ok(damped > 0, 'fog has valley pixels to damp');
   assert.ok(ridgeWarm > 0, 'upper ridges stay warm under fog');
+});
+
+test('sunlit drive has no saturation plateau', () => {
+  // The old min(1, insolation*gain) clamp pinned every lit pixel to exactly
+  // 1.0 — a flat plate. Smooth saturation keeps distinct pixels distinct.
+  const day = thermalPlugin(patch, {
+    date: new Date('2026-10-15T13:30'),
+    weather: { sunAzimuth: 180, sunAltitude: 60, cloudCover: 0.02, windSpeedMs: 0 },
+  });
+  const drive = day.vectorField.thermalDrive;
+  const distinct = new Set();
+  let max = -Infinity;
+  for (const d of drive) {
+    if (d > 0.2) distinct.add(d.toFixed(4));
+    if (d > max) max = d;
+  }
+  assert.ok(distinct.size > 20, `lit drives stay distinct (got ${distinct.size})`);
+  assert.ok(max < 0.999, `no pixel pins to the clamp (max ${max})`);
+});
+
+test('the wash gradients instead of banding into discrete plates', () => {
+  // Banded output collapses into a handful of RGBA values; the smoothed field
+  // colorized through the ramp yields hundreds.
+  const day = thermalPlugin(patch, {
+    date: new Date('2026-10-15T13:30'),
+    weather: { sunAzimuth: 180, sunAltitude: 60, cloudCover: 0.05, windSpeedMs: 0 },
+  });
+  const colors = new Set();
+  for (let i = 0; i < day.overlayRGBA.length; i += 4) {
+    colors.add(`${day.overlayRGBA[i]},${day.overlayRGBA[i + 1]},${day.overlayRGBA[i + 2]},${day.overlayRGBA[i + 3]}`);
+  }
+  assert.ok(colors.size > 60, `overlay shows a continuous gradient (got ${colors.size} distinct colors)`);
+
+  // Low-sun morning: shade and weak light must blend, not snap between plates.
+  const dawn = thermalPlugin(patch, {
+    date: new Date('2026-10-15T07:30'),
+    weather: { sunAzimuth: 100, sunAltitude: 8, cloudCover: 0.05, windSpeedMs: 0 },
+  });
+  const dawnColors = new Set();
+  for (let i = 0; i < dawn.overlayRGBA.length; i += 4) {
+    dawnColors.add(`${dawn.overlayRGBA[i]},${dawn.overlayRGBA[i + 1]},${dawn.overlayRGBA[i + 2]},${dawn.overlayRGBA[i + 3]}`);
+  }
+  assert.ok(dawnColors.size > 30, `dawn wash blends shade into light (got ${dawnColors.size})`);
 });

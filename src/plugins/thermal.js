@@ -7,10 +7,12 @@
 // for active anabatic upslope, cyan-blue -> deep indigo for katabatic
 // drainage and rain downdrafts, fully transparent inside a small deadband
 // around zero so Topo contours and satellite imagery stay crisp where
-// thermal forcing is weak. Landforms come from the shared WeakMap cache in
-// landforms.js and shadows are cached per (patch, sun), so time/weather
-// scrubs never recompute geometry — only the cheap O(W·H) field solve runs
-// per frame.
+// thermal forcing is weak. The raw drive field is piecewise flat (binary
+// shadow edges, uniform night drainage), so the wash colorizes a small
+// separable box-blur of it — every plateau boundary becomes a real gradient.
+// Landforms come from the shared WeakMap cache in landforms.js and shadows are
+// cached per (patch, sun), so time/weather scrubs never recompute geometry —
+// only the cheap O(W·H) field solve runs per frame.
 
 import { sunPosition } from '../core/sun-ephemeris.js';
 import { computeShadowMask } from '../core/shadow-cast.js';
@@ -84,6 +86,42 @@ const COOL_STOPS = [
 ];
 export const THERMAL_DEAD = 0.05; // |drive| at or below this renders alpha 0
 const ALPHA_MAX = 220;
+export const THERMAL_SMOOTH_RADIUS = 2; // px: drive-blur radius for the wash
+
+// Separable box blur over the drive field. The raw field is piecewise flat —
+// binary shadow edges, uniform night drainage, uniform daytime shade — so
+// colorizing it directly bands into discrete color plates. Blending a small
+// neighborhood first turns every plateau boundary into a real gradient.
+// Visualization-only: vectorField.thermalDrive stays raw for the physics.
+export function smoothDrive(drive, width, height, radius = THERMAL_SMOOTH_RADIUS) {
+  const n = width * height;
+  const tmp = new Float32Array(n);
+  const out = new Float32Array(n);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      let sum = 0, cnt = 0;
+      for (let k = -radius; k <= radius; k++) {
+        const xx = x + k;
+        if (xx < 0 || xx >= width) continue;
+        sum += drive[row + xx]; cnt++;
+      }
+      tmp[row + x] = sum / cnt;
+    }
+  }
+  for (let x = 0; x < width; x++) {
+    for (let y = 0; y < height; y++) {
+      let sum = 0, cnt = 0;
+      for (let k = -radius; k <= radius; k++) {
+        const yy = y + k;
+        if (yy < 0 || yy >= height) continue;
+        sum += tmp[yy * width + x]; cnt++;
+      }
+      out[y * width + x] = sum / cnt;
+    }
+  }
+  return out;
+}
 
 // Piecewise-linear 3-stop ramp; t in [0, 1].
 function ramp3(stops, t) {
@@ -129,7 +167,7 @@ export function thermalPlugin(patch, { date, weather, shadow, sun } = {}) {
   });
 
   const overlayRGBA = new Uint8ClampedArray(width * height * 4);
-  colorize(field.thermalDrive, overlayRGBA);
+  colorize(smoothDrive(field.thermalDrive, width, height), overlayRGBA);
 
   return {
     id: 'thermal',

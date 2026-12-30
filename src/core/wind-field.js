@@ -84,7 +84,11 @@ function thermalDriveAt(i, sun, shadow, lf, w) {
   if (sun.altitudeDeg > 0) {
     const solarFactor = 1 - 0.85 * Math.pow(w.cloudCover, 1.5);
     if (shadow.lit[i] > 0) {
-      drive = Math.min(1, shadow.insolation[i] * solarFactor * SUNLIT_GAIN);
+      const raw = shadow.insolation[i] * solarFactor * SUNLIT_GAIN;
+      // Smooth saturation instead of a hard min(1, ·) clamp: monotonic in
+      // insolation with no flat plateau at the top, so the heat map gradients
+      // continuously into burnt orange instead of banding.
+      drive = raw / (1 + 0.42 * raw);
     } else {
       // Shaded daytime pixels drain gently downhill (staggered switch).
       drive = SHADED_DAY * (1 - 0.5 * w.cloudCover);
