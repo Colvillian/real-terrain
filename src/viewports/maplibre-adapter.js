@@ -9,6 +9,8 @@ export class MapLibreAdapter extends ViewportAdapter {
     super();
     this.patch = null;
     this._pendingOverlay = null;
+    this._canvas = null;
+    this._opacities = {};
     this._ready = false;
     this.map = new maplibregl.Map({
       container,
@@ -40,17 +42,27 @@ export class MapLibreAdapter extends ViewportAdapter {
   }
 
   setOverlay({ id, overlayRGBA }) {
-    this._pendingOverlay = { id, overlayRGBA };
+    this.setOverlayTexture(id, this.patch?.bounds, overlayRGBA);
+  }
+
+  // Smooth overlay updates: reuse one canvas + one image source. Repeated
+  // calls push a fresh frame via updateImage() — no layer teardown, no
+  // flicker while scrubbing.
+  setOverlayTexture(id, bounds, rgba) {
+    if (!this.patch || !bounds) return;
+    this._pendingOverlay = { id, bounds, rgba };
     if (this._ready) this._drawOverlay(this._pendingOverlay);
   }
 
-  _drawOverlay({ id, overlayRGBA }) {
-    if (!this.patch) return;
+  _drawOverlay({ id, bounds, rgba }) {
     const { width, height } = this.patch;
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    canvas.getContext('2d').putImageData(new ImageData(overlayRGBA, width, height), 0, 0);
+    if (!this._canvas) this._canvas = document.createElement('canvas');
+    const canvas = this._canvas;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    canvas.getContext('2d').putImageData(new ImageData(rgba, width, height), 0, 0);
     const url = canvas.toDataURL('image/png');
 
     const src = this.map.getSource(id);
@@ -58,13 +70,26 @@ export class MapLibreAdapter extends ViewportAdapter {
       src.updateImage({ url });
       return;
     }
-    this.map.addSource(id, { type: 'image', url, coordinates: this.patch.bounds });
+    this.map.addSource(id, { type: 'image', url, coordinates: bounds });
     this.map.addLayer({
       id,
       type: 'raster',
       source: id,
-      paint: { 'raster-opacity': 0.75 },
+      paint: { 'raster-opacity': this._opacities[id] ?? 0.75 },
     });
+  }
+
+  setOverlayOpacity(id, opacity) {
+    this._opacities[id] = opacity;
+    if (this._ready && this.map.getLayer(id)) {
+      this.map.setPaintProperty(id, 'raster-opacity', opacity);
+    }
+  }
+
+  removeOverlay(id) {
+    if (!this._ready) return;
+    if (this.map.getLayer(id)) this.map.removeLayer(id);
+    if (this.map.getSource(id)) this.map.removeSource(id);
   }
 
   // Bonus: real 3D relief. raster-dem (Terrarium) + pitched terrain.
