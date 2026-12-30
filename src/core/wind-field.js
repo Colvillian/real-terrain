@@ -31,8 +31,9 @@ export const DEFAULT_WEATHER = {
 const DEG = Math.PI / 180;
 const SUNLIT_GAIN = 1.75;      // insolation*solarFactor -> drive scale
 const SHADED_DAY = -0.25;      // mild cool drainage bias in daytime shade
-const NIGHT_KAT = -0.85;       // clear-night radiative katabatic drive
-const KAT_POOL = 0.5;          // cold-air pooling: valley draws strengthen drainage
+const NIGHT_KAT = -0.70;       // clear-night radiative katabatic drive
+const KAT_POOL = 0.8;          // cold-air pooling: drainage bottoms darkest
+const TWILIGHT_DEG = 8;        // ±deg: night drainage blends into dawn here
 const FOG_SPREAD_C = 2.0;      // valley-fog lid: temp-dewpoint threshold
 const FOG_WIND_MS = 3.5;       // valley-fog lid: calm threshold
 const FOG_RSP = 0.25;          // valley-fog lid: valley-bottom rsp cutoff
@@ -78,42 +79,42 @@ export function resolveWeather(weather) {
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
-// Cold-air pooling: katabatic drive strengthens in valley bottoms (low rsp)
-// and weakens toward ridges, so the wash gradients instead of flat-plating.
+// Cold-air pooling: drainage bottoms strengthen, ridges weaken — no flat plates.
 const katPool = (rsp) => 1 + KAT_POOL * (0.5 - rsp);
+const smoothstep = (k) => k * k * (3 - 2 * k);
 
-// Thermal drive per pixel, in [-1, +1]. Positive = anabatic upslope,
-// negative = katabatic downslope / rain downdraft.
-function thermalDriveAt(i, sun, shadow, lf, w) {
+// Daytime drive: sunlit insolation (smooth saturation) or pooled shaded
+// drainage; valley fog damps bottom-quarter upslope.
+function dayDriveAt(i, sun, shadow, lf, w) {
+  const solarFactor = 1 - 0.85 * Math.pow(w.cloudCover, 1.5);
+  // Insolation ramps in over twice the twilight band — lit side fades up.
+  const ramp = smoothstep(clamp01(sun.altitudeDeg / (2 * TWILIGHT_DEG)));
   let drive;
-  if (sun.altitudeDeg > 0) {
-    const solarFactor = 1 - 0.85 * Math.pow(w.cloudCover, 1.5);
-    if (shadow.lit[i] > 0) {
-      const raw = shadow.insolation[i] * solarFactor * SUNLIT_GAIN;
-      // Smooth saturation instead of a hard min(1, ·) clamp: monotonic in
-      // insolation with no flat plateau at the top, so the heat map gradients
-      // continuously into burnt orange instead of banding.
-      drive = raw / (1 + 0.42 * raw);
-    } else {
-      // Shaded daytime pixels drain gently downhill (staggered switch),
-      // pooling like night drainage in valley bottoms.
-      drive = SHADED_DAY * (1 - 0.5 * w.cloudCover) * katPool(lf.rsp[i]);
-    }
-    // Valley fog lid: damp daytime upslope in the valley bottom while upper
-    // ridges (rsp >= 0.25) keep heating normally.
-    if (
-      drive > 0 && w.tempC - w.dewpointC <= FOG_SPREAD_C &&
-      w.windSpeedMs < FOG_WIND_MS && lf.rsp[i] < FOG_RSP
-    ) {
-      drive *= FOG_DAMP;
-    }
+  if (shadow.lit[i] > 0) {
+    const raw = shadow.insolation[i] * solarFactor * SUNLIT_GAIN * ramp;
+    drive = raw / (1 + 0.42 * raw);
   } else {
-    // Clear nights drive crisp downslope drainage; overcast traps longwave IR
-    // and weakens drainage by ~70%.
-    drive = NIGHT_KAT * (1 - 0.70 * w.cloudCover) * katPool(lf.rsp[i]);
+    drive = SHADED_DAY * (1 - 0.5 * w.cloudCover) * katPool(lf.rsp[i]);
   }
-  // Rain downdraft: suppress positive upslope, inject evaporative negative.
-  if (w.precipMmHr > RAIN_MIN) {
+  if (drive > 0 && w.tempC - w.dewpointC <= FOG_SPREAD_C &&
+      w.windSpeedMs < FOG_WIND_MS && lf.rsp[i] < FOG_RSP) {
+    drive *= FOG_DAMP;
+  }
+  return drive;
+}
+
+// Thermal drive per pixel, in [-1, +1]. Night drainage fades into the daytime
+// field across a ±TWILIGHT_DEG band around sunrise/sunset — gradual dawn.
+function thermalDriveAt(i, sun, shadow, lf, w) {
+  const night = NIGHT_KAT * (1 - 0.70 * w.cloudCover) * katPool(lf.rsp[i]);
+  const alt = sun.altitudeDeg;
+  let drive = night;
+  if (alt > -TWILIGHT_DEG) {
+    const day = dayDriveAt(i, sun, shadow, lf, w);
+    const k = alt > TWILIGHT_DEG ? 1 : smoothstep((alt + TWILIGHT_DEG) / (2 * TWILIGHT_DEG));
+    drive = night + (day - night) * k;
+  }
+  if (w.precipMmHr > RAIN_MIN) { // rain downdraft: suppress upslope, inject chill
     const rain = Math.min(1, w.precipMmHr / 5);
     if (drive > 0) drive *= 1 - rain;
     drive -= RAIN_INJECT * rain;

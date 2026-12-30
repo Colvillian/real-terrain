@@ -158,6 +158,40 @@ test('night drainage pools in valley bottoms instead of flat-plating', () => {
   assert.ok(distinct.size > 8, `night field gradients (got ${distinct.size} distinct drives)`);
 });
 
+test('night has two distinct shades: drainage bottoms darkest', () => {
+  const f = computeWindField(plane, { sun: NIGHT_SUN, weather: { cloudCover: 0.05, windSpeedMs: 0 } });
+  const lf = analyzeLandforms(plane);
+  let loSum = 0, loN = 0, hiSum = 0, hiN = 0;
+  for (let i = 0; i < lf.rsp.length; i++) {
+    if (lf.rsp[i] < 0.25) { loSum += f.thermalDrive[i]; loN++; }
+    else if (lf.rsp[i] >= 0.75) { hiSum += f.thermalDrive[i]; hiN++; }
+  }
+  assert.ok(loN > 0 && hiN > 0, 'patch spans bottom and upper slopes');
+  const lo = loSum / loN, hi = hiSum / hiN;
+  assert.ok(lo < -0.75, `drainage bottoms reach the darkest shade (got ${lo})`);
+  assert.ok(lo < hi - 0.25, `bottoms ${lo} clearly darker than slopes ${hi}`);
+});
+
+test('night drains gradually into dawn across the twilight band', () => {
+  const atAlt = (alt) => computeWindField(plane, {
+    sun: {
+      altitudeDeg: alt, azimuthDeg: 180,
+      vector: [0, -Math.cos(alt * Math.PI / 180), Math.sin(alt * Math.PI / 180)],
+    },
+    weather: { cloudCover: 0.05, windSpeedMs: 0 },
+  });
+  const means = [-8, -4, 0, 4, 8].map((alt) => meanDrive(atAlt(alt)));
+  for (let s = 1; s < means.length; s++) {
+    assert.ok(means[s] > means[s - 1], `dawn step ${s} warms: ${means[s - 1]} -> ${means[s]}`);
+  }
+  const range = means[means.length - 1] - means[0];
+  for (let s = 1; s < means.length; s++) {
+    assert.ok(means[s] - means[s - 1] < 0.5 * range, `dawn step ${s} is not a light switch`);
+  }
+  assert.ok(means[0] < -0.5, 'band starts in full night drainage');
+  assert.ok(means[means.length - 1] > -0.3, 'band ends in dawn shade, warmer than night');
+});
+
 test('DEFAULT_WEATHER exposes the documented SI defaults', () => {
   assert.equal(DEFAULT_WEATHER.windSpeedMs, 3.0);
   assert.equal(DEFAULT_WEATHER.windFromDeg, 270);
