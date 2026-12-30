@@ -12,11 +12,11 @@
 // actual advected path. The buffer is shared-head: on every cadence step (once
 // per trailEvery steps) all particles write their position into the same slot,
 // so reading backwards from pool._head yields the newest recorded point first.
-// The slower cadence lets a full tail span ~1.6 s of path, so it visibly bends
-// around terrain turns instead of reading as a rigid stick. The trail resets
-// on respawn so a relocated particle never stretches a line across the map.
+// The slower cadence lets a full tail span ~0.5 s of path, so it bends around
+// terrain turns instead of reading as a rigid stick. The trail resets on
+// respawn so a relocated particle never stretches a line across the map.
 
-export const TRAIL = 12; // ring-buffer depth — 10–14 point curved tails
+export const TRAIL = 6; // ring-buffer depth — tight 6-point curved tails
 
 function nextRandom(pool) {
   // LCG identical in spirit to synthElevation: deterministic per seed.
@@ -90,12 +90,12 @@ function sampleBilinear(grid, width, height, px, py) {
 }
 
 // Advance the pool by dtSec over `field` (a computeWindField() result).
-// opts: { speedScale = 2, stallSpeed = 0.05, maxAgeSec = 8, trailEvery = 8 }.
+// opts: { speedScale = 2, stallSpeed = 0.05, maxAgeSec = 8, trailEvery = 5 }.
 // trailEvery is the history cadence: a trail point is recorded every that
-// many steps, so a full tail spans ~1.6 s of advected path and visibly bends
-// around terrain turns instead of reading as a rigid stick.
+// many steps, so a full tail spans ~0.5 s of advected path and bends around
+// terrain turns instead of reading as a rigid stick.
 export function stepParticles(pool, field, dtSec, opts = {}) {
-  const { speedScale = 2, stallSpeed = 0.05, maxAgeSec = 8, trailEvery = 8 } = opts;
+  const { speedScale = 2, stallSpeed = 0.05, maxAgeSec = 8, trailEvery = 5 } = opts;
   const { width, height, metersPerPixel: mpp, vx, vy, thermalDrive } = field;
   const invX = 1 / ((width - 1) * mpp);   // (m/s)·s -> normalized x
   const invY = 1 / ((height - 1) * mpp);  // (m/s)·s -> normalized y
