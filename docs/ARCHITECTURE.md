@@ -60,3 +60,12 @@ Run it before pushing.
 - Never commit directly to `main`.
 - One descriptive branch per task: `feat/<milestone>`, `fix/<issue>`.
 - Small, atomic commits.
+
+## Branch state
+- `feat/basemap-layers` — unmerged, pushed through `8eb5267`: basemap stack
+  (Hybrid/Sat/Topo/LiDAR/Relief + overlay-opacity slider), client-side vector
+  contours generated off-thread by `src/viewports/contour-worker.js`, and the
+  LiDAR raster trim/preset fix.
+- The Milestone 5 polish pass modifies the same HUD, adapter, and flow-canvas
+  files, so its branch is cut from `feat/basemap-layers`, not `main` — that
+  preserves the unmerged basemaps and contour worker without merge conflicts.
