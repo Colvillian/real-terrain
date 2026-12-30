@@ -44,9 +44,12 @@ const TANGENT_LO = 18;         // deg: tangent projection begins
 const TANGENT_HI = 35;         // deg: tangent projection complete
 const STALL_EPS = 0.02;        // m/s: radial-flow sign epsilon for stats
 
-// Thermal–synoptic coupling: full drive ~ms on steep slope; light synoptic air
-// (< calmMs) intact, storms to floor. ms < light-breeze speed: drift reads downwind.
-export const THERMAL_COUPLING = { ms: 1.6, calmMs: 4.0, washMs: 9.0, floor: 0.25 };
+// Thermal–synoptic coupling: anabatic drive ~ms on steep slope; the katabatic
+// side reads as a real drainage wind (katMs), not a 1 m/s nudge, so night flow
+// owns the canyon instead of drifting across it. Light synoptic air (< calmMs)
+// leaves thermals intact; a prevailing breeze starts to overtake them; storms
+// wash to the floor. ms < light-breeze speed: drift reads downwind.
+export const THERMAL_COUPLING = { ms: 1.6, katMs: 3.0, calmMs: 2.5, washMs: 9.0, floor: 0.25 };
 
 function patchCenter(bounds) {
   let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
@@ -168,9 +171,12 @@ export function computeWindField(patch, env = {}) {
       if (a >= 0) { const ar = a * DEG; ux = -Math.sin(ar); uy = Math.cos(ar); }
       const slopeSin = Math.sin(slopeDeg[i] * DEG);
 
-      // Slope-coupled thermal vector: positive drive pushes upslope.
-      let tvx = ux * slopeSin * drive * THERMAL_COUPLING.ms * thermScale;
-      let tvy = uy * slopeSin * drive * THERMAL_COUPLING.ms * thermScale;
+      // Slope-coupled thermal vector: positive drive pushes upslope at ms;
+      // negative drive is the katabatic drainage wind at katMs — strong enough
+      // to carry flow down the canyon against a prevailing breeze.
+      const tvMs = drive < 0 ? THERMAL_COUPLING.katMs : THERMAL_COUPLING.ms;
+      let tvx = ux * slopeSin * drive * tvMs * thermScale;
+      let tvy = uy * slopeSin * drive * tvMs * thermScale;
 
       // Draw channelization during katabatic drainage on DRAW pixels.
       if (drive < 0 && classes[i] === LANDFORM.DRAW) {
@@ -180,12 +186,17 @@ export function computeWindField(patch, env = {}) {
         const gy = (smooth[yd * width + x] - smooth[yu * width + x]) * 0.5 / mpp;
         const gm = Math.hypot(gx, gy);
         if (gm > 1e-6) {
-          // Blend local downslope with the broader smoothed downhill gradient.
-          let bx = -ux + DRAW_BLEND * (-gx / gm);
-          let by = -uy + DRAW_BLEND * (-gy / gm);
+          // Blend local downslope with the broader smoothed downhill gradient;
+          // strong drainage rides the smoothed canyon axis like a real creek,
+          // weak drainage keeps the local-downslope blend.
+          const blend = DRAW_BLEND + (1 - DRAW_BLEND) * Math.min(1, -drive);
+          let bx = -ux + blend * (-gx / gm);
+          let by = -uy + blend * (-gy / gm);
           const bm = Math.hypot(bx, by);
           if (bm > 1e-6) {
-            const k = slopeSin * -drive / bm; // preserve |vThermal|
+            // Drainage is driven by the smoothed valley gradient, not just the
+            // local facet slope: the flat canyon floor still runs a creek.
+            const k = (0.35 + slopeSin) * -drive / bm; // preserve |vThermal|
             tvx = bx * k;
             tvy = by * k;
           }
@@ -214,7 +225,10 @@ export function computeWindField(patch, env = {}) {
         const align = Math.abs(sx * Math.sin(a * DEG) - sy * Math.cos(a * DEG));
         mag *= 1.05 + 0.20 * align * align;
       } else if (cls === LANDFORM.DRAW) {
-        mag *= 0.45 - 0.20 * Math.min(1, rsp[i] / FOG_RSP);
+        // Synoptic shelter; strong drainage calms the canyon floor further so
+        // the drainage wind owns the channel instead of the prevailing wind.
+        mag *= Math.max(0, 0.45 - 0.20 * Math.min(1, rsp[i] / FOG_RSP)
+          - 0.25 * Math.min(1, -drive));
       }
       // Lee shelter: steep faces pointing away from the wind go calm.
       const dotUp = sx * ux + sy * uy;
