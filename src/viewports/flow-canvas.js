@@ -26,9 +26,9 @@ import { ribbonRgb, brighten, turbTint, rgba } from './flow-ribbons.js';
 const PARTICLES = 550;        // baseline active count at 1.0× density
 const POOL_CAP = PARTICLES * 2; // pool allocated once at the 2.0× ceiling
 const SEED = 20261015;
-const SPEED_SCALE = 180;      // visual multiplier over physical m/s: a 6 mph
-                              // breeze drifts the ~7 km patch in ~15 s while a
-                              // 20 mph ridge stream stays punchy at ~4.6 s
+const SPEED_SCALE = 60;       // visual multiplier over physical m/s: a 9 mph
+                              // breeze drifts the ~7 km patch in ~29 s, a
+                              // languid suspended swim rather than a streak
 const MAX_DT = 0.05;          // s: clamp after tab stalls
 const STALL = 0.05;           // m/s: respawn threshold
 const MAX_AGE = 12;           // s: lifetime cap; tadpoles fade in/out at both ends
@@ -117,7 +117,7 @@ export class FlowCanvas {
     this._last = now;
     stepParticles(this.pool, this.field, dt, {
       speedScale: SPEED_SCALE, stallSpeed: STALL, maxAgeSec: MAX_AGE,
-      activeCount: this._active,
+      activeCount: this._active, trailEvery: 30, // slow drift needs long history
     });
     this._draw();
     if (this._onFrame) this._onFrame();
