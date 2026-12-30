@@ -22,13 +22,15 @@ const ESRI_TRANSPORT =
   'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}';
 const ESRI_PLACES =
   'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}';
-// USGS National Map contours WMS. Layer ids 23 (100-foot contours) and 25
-// (index contours) are the set verified live to render at Kettle Crest; the
-// spec's 1..25 list includes ids the service does not define. Label layers
-// 24/26 are omitted — at the tile size below they render as huge white blobs.
+// USGS National Map contours WMS. The service only renders a layer when the
+// requested bbox is small enough for its internal store at that scale: id 18
+// (intermediate contours) is the line layer verified to render at exact z12
+// and z13 tile bboxes over Kettle Crest, so tiles stay native-resolution
+// instead of being stretched. Label layers (e.g. 19) are omitted — they
+// render as huge white blobs at this tile size.
 const CONTOURS_WMS =
   'https://carto.nationalmap.gov/arcgis/services/contours/MapServer/WMSServer' +
-  '?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=23,25&STYLES=&FORMAT=image/png32' +
+  '?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=18&STYLES=&FORMAT=image/png32' +
   '&TRANSPARENT=TRUE&CRS=EPSG:3857&WIDTH=256&HEIGHT=256&BBOX={bbox-epsg-3857}';
 const USGS_TOPO =
   'https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}';
@@ -46,11 +48,10 @@ export const BASEMAP_SOURCES = {
     type: 'raster', tiles: [ESRI_IMAGERY], tileSize: 256, maxzoom: 19,
     attribution: 'Esri',
   },
-  // maxzoom 11: the WMS only renders contours for bboxes >= ~11 km across
-  // (smaller per-tile bboxes come back empty), so deeper zooms reuse the
-  // larger zoom-11 tiles instead of requesting empty ones.
+  // maxzoom 13: id 18 renders down to exact z13 tile bboxes (~4.9 km);
+  // deeper zooms reuse z13 tiles instead of requesting empty ones.
   contours: {
-    type: 'raster', tiles: [CONTOURS_WMS], tileSize: 256, maxzoom: 11,
+    type: 'raster', tiles: [CONTOURS_WMS], tileSize: 256, maxzoom: 13,
     attribution: 'USGS The National Map',
   },
   roads: {
