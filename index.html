@@ -84,6 +84,18 @@
       font-size: 10px; color: #9fb0d6; white-space: nowrap;
     }
     #hud-wx-readout b { color: #e8edfb; font-weight: 600; }
+    /* Sun compass row. */
+    #hud .sun-row { align-items: center; gap: 10px; margin: 7px 0 2px; }
+    #hud-sun { flex: none; }
+    #hud-sun .card {
+      fill: #8fa0c4; font: 600 9px system-ui, sans-serif;
+      text-anchor: middle;
+    }
+    #hud .sun-meta {
+      color: #8fa0c4; font-size: 10px; line-height: 1.4;
+    }
+    #hud .sun-meta b { color: #e8edfb; font-size: 12px; }
+    #hud-play { margin-left: 6px; padding: 2px 8px; }
   </style>
 </head>
 <body>
@@ -98,6 +110,7 @@
       <label for="hud-time">Time</label>
       <input id="hud-time" type="range" min="0" max="95" step="1" value="34" />
       <span class="time-label" id="hud-time-label">08:30</span>
+      <button id="hud-play" class="pill" type="button" title="Play through the day" aria-pressed="false">▶</button>
     </div>
     <div class="row">
       <label for="hud-overlay">Overlay</label>
@@ -165,6 +178,22 @@
         Wind <b id="hud-wx-mean">—</b> mean / <b id="hud-wx-max">—</b> max mph ·
         <b id="hud-wx-up">—</b>% up / <b id="hud-wx-down">—</b>% down
       </div>
+    </div>
+    <div class="row sun-row" title="Sun compass — ring rotates with map bearing">
+      <svg id="hud-sun" viewBox="-34 -34 68 68" width="62" height="62" role="img" aria-label="Sun compass">
+        <g id="hud-sun-ring">
+          <circle r="24" fill="none" stroke="rgba(140, 160, 210, 0.35)" stroke-width="1" />
+          <text class="card" x="0" y="-27">N</text>
+          <text class="card" x="30" y="3.5">E</text>
+          <text class="card" x="0" y="33">S</text>
+          <text class="card" x="-30" y="3.5">W</text>
+          <g id="hud-sun-arrow">
+            <line x1="0" y1="-4" x2="0" y2="-18" stroke="#ffd166" stroke-width="2.5" stroke-linecap="round" />
+            <circle cx="0" cy="-18" r="3.5" fill="#ffd166" />
+          </g>
+        </g>
+      </svg>
+      <div class="sun-meta">Sun azimuth<br /><b id="hud-sun-az">—</b></div>
     </div>
     <div id="hud-readout">
       <b id="hud-local-time">08:30</b>

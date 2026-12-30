@@ -104,6 +104,10 @@ const hud = {
   wxMax: document.getElementById('hud-wx-max'),
   wxUp: document.getElementById('hud-wx-up'),
   wxDown: document.getElementById('hud-wx-down'),
+  sunRing: document.getElementById('hud-sun-ring'),
+  sunArrow: document.getElementById('hud-sun-arrow'),
+  sunAz: document.getElementById('hud-sun-az'),
+  play: document.getElementById('hud-play'),
 };
 
 const compassLabel = (deg) =>
@@ -215,6 +219,11 @@ function render() {
   hud.wxMax.textContent = (field.stats.maxSpeedMs * MS_TO_MPH).toFixed(1);
   hud.wxUp.textContent = field.stats.upslopePct.toFixed(0);
   hud.wxDown.textContent = field.stats.downslopePct.toFixed(0);
+
+  // Sun-synced relief lighting + compass needle.
+  viewport.setHillshadeIllumination(sun.azimuthDeg);
+  hud.sunArrow.setAttribute('transform', `rotate(${sun.azimuthDeg.toFixed(1)})`);
+  hud.sunAz.textContent = `${Math.round(sun.azimuthDeg)}°`;
 }
 
 // rAF-throttle: drag events collapse into one render per frame.
@@ -275,6 +284,33 @@ hud.flow.addEventListener('click', () => {
   hud.flow.classList.toggle('on', flowVisible);
   viewport.setFlowVisible(flowVisible);
 });
+
+// Sun compass ring counter-rotates with the map bearing so N stays true north.
+viewport.onBearingChange((bearing) => {
+  hud.sunRing.setAttribute('transform', `rotate(${(-bearing).toFixed(1)})`);
+});
+
+// Diurnal playback: step the 15-min slider through a full day, looping.
+const PLAY_STEP_MS = 120;
+let playTimer = 0;
+function setPlaying(on) {
+  if (on && !playTimer) {
+    playTimer = setInterval(() => {
+      hud.time.value = String((Number(hud.time.value) + 1) % 96);
+      render();
+    }, PLAY_STEP_MS);
+    hud.play.textContent = '❚❚';
+    hud.play.title = 'Pause playback';
+  } else if (!on && playTimer) {
+    clearInterval(playTimer);
+    playTimer = 0;
+    hud.play.textContent = '▶';
+    hud.play.title = 'Play through the day';
+  }
+  hud.play.classList.toggle('on', Boolean(playTimer));
+  hud.play.setAttribute('aria-pressed', String(Boolean(playTimer)));
+}
+hud.play.addEventListener('click', () => setPlaying(!playTimer));
 
 // Weather & Wind drawer.
 hud.wxToggle.addEventListener('click', () => {
