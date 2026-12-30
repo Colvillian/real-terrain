@@ -79,7 +79,7 @@ export function createParticlePool(count, seed = 1) {
 }
 
 // Bilinear sample of a width×height Float32Array at pixel coords (clamped).
-function sampleBilinear(grid, width, height, px, py) {
+export function sampleBilinear(grid, width, height, px, py) {
   const cx = px < 0 ? 0 : px > width - 1 ? width - 1 : px;
   const cy = py < 0 ? 0 : py > height - 1 ? height - 1 : py;
   const x0 = Math.floor(cx), y0 = Math.floor(cy);

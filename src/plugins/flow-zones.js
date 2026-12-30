@@ -15,12 +15,13 @@ import { computeFlowDiagnostics } from '../core/flow-diagnostics.js';
 
 const GLOW_LO = [255, 176, 59];    // amber (weak turbulence/convergence)
 const GLOW_HI = [224, 64, 205];    // magenta (strong)
-const GLOW_DEAD = 0.12;            // transparent deadband below this intensity
-const GLOW_RAMP = 0.55;            // smoothstep window after the deadband
-const GLOW_ALPHA = 150;
+const GLOW_DEAD = 0.48;            // transparent deadband: only true clash pockets
+const GLOW_RAMP = 0.45;            // smoothstep window after the deadband
+const GLOW_CONTRAST = 1.6;         // steep curve: mid-intensity stays dark
+const GLOW_ALPHA = 100;            // peak glow alpha (~33% under the old 150)
 const SEAM_LO = [64, 220, 235];    // cyan (weak separation)
 const SEAM_HI = [240, 253, 255];   // white (strong separation)
-const SEAM_DEAD = 0.20;
+const SEAM_DEAD = 0.26;            // faint separation tails stay clear
 const SEAM_RAMP = 0.30;            // narrow window: seams read crisp
 const SEAM_ALPHA = 225;
 
@@ -45,7 +46,7 @@ function colorize(diagnostics, out) {
     const s = separation[i];
     let r = 0, gr = 0, b = 0, a = 0;
     if (g > GLOW_DEAD) {
-      const t = smoothstep((g - GLOW_DEAD) / GLOW_RAMP);
+      const t = Math.pow(smoothstep((g - GLOW_DEAD) / GLOW_RAMP), GLOW_CONTRAST);
       [r, gr, b] = ramp(GLOW_LO, GLOW_HI, t);
       a = GLOW_ALPHA * t;
     }

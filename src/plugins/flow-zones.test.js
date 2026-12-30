@@ -62,16 +62,25 @@ test('dead calm renders fully transparent', () => {
 });
 
 test('opposed streams glow amber-magenta above the deadband', () => {
-  // Uniform opposed 2 m/s streams: clash saturates -> glow at full ramp.
+  // Uniform opposed 2 m/s streams: turbulence 0.65 — above the 0.48 deadband,
+  // so a faint magenta-family glow appears, well under the 100 peak alpha.
   const out = flowZonesPlugin(patch, { vectorField: makeField(() => [2, 0, -2, 0]) });
   const [r, g, b, a] = px(out.overlayRGBA, 16, 16);
-  assert.ok(a > 100, `glow alpha ${a}`);
+  assert.ok(a > 5 && a < 60, `faint glow alpha ${a}`);
   assert.ok(r > 150, `glow stays in the amber-magenta family, r=${r}`);
   assert.ok(b > 80, `magenta side rises, b=${b}`);
   assert.ok(g < r, 'magenta keeps red dominant over green');
+  // Moderate clash (turbulence 0.42) sits inside the deadband: fully clear.
+  const moderate = flowZonesPlugin(patch, { vectorField: makeField(() => [1, 0, -1, 0]) });
+  assert.equal(px(moderate.overlayRGBA, 16, 16)[3], 0, 'deadband transparent');
   // Weak flow inside the deadband stays transparent.
   const weak = flowZonesPlugin(patch, { vectorField: makeField(() => [0.2, 0, -0.2, 0]) });
   assert.equal(px(weak.overlayRGBA, 16, 16)[3], 0, 'deadband transparent');
+  // Clash + sharp shear seam in one pocket: turbulence saturates, glow near peak.
+  const strong = flowZonesPlugin(patch, { vectorField: makeField(
+    (x) => (x < W / 2 ? [2, x < W / 4 ? 0 : 3, -2, 0] : [0, 0, 0, 0]),
+  ) });
+  assert.ok(px(strong.overlayRGBA, 8, 16)[3] > 60, 'strong pocket glows near peak');
 });
 
 test('separation seam reads crisp cyan-white over the glow', () => {
