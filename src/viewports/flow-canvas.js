@@ -1,12 +1,14 @@
 // src/viewports/flow-canvas.js — animated terrain-draped airflow particles.
 // Owns an offscreen <canvas> (~2× the patch, capped at 1280px per side) and a
-// requestAnimationFrame loop that advects ~550 particles through a
-// computeWindField() field and draws each as a tadpole: a round bright head
-// dot with a subtle dark casing, plus a smooth tapered tail that narrows in
-// both width and alpha to a hairline transparent tip. The tail is drawn
-// strictly from the recorded position history ring buffer, so it bends and
-// whips around ridges, saddles, and draws — never a rigid stick, never an
-// arrowhead.
+// requestAnimationFrame loop that advects 275–1,100 particles (Density slider
+// 0.5×–2.0× of the 550 baseline; the pool is allocated once at the ceiling)
+// through a computeWindField() field and draws each as a tadpole: a round
+// bright head dot with a subtle dark casing, plus a smooth tapered tail that
+// narrows in both width and alpha to a hairline transparent tip. Head/tail
+// alpha and brightness scale with local wind speed — calm air stays soft and
+// quiet, brisk ridges read crisp and bold. The tail is drawn strictly from
+// the recorded position history ring buffer, so it bends and whips around
+// ridges, saddles, and draws — never a rigid stick, never an arrowhead.
 //
 // Colour tracks local thermal drive: katabatic cyan #38bdf8 → neutral silver
 // #cbd5e1 → anabatic amber #fbbf24. The frame is cleared with clearRect every
@@ -15,9 +17,13 @@
 // tab is hidden or Flow is toggled off, and is fully decoupled from the Time
 // Play/Pause clock: wind streams keep advecting whenever Flow is On.
 
-import { createParticlePool, stepParticles, readTrail, TRAIL } from '../core/particle-advect.js';
+import {
+  createParticlePool, stepParticles, readTrail, speedAlpha, SPEED_FLOOR, TRAIL,
+} from '../core/particle-advect.js';
+import { ribbonRgb, brighten, rgba } from './flow-ribbons.js';
 
-const PARTICLES = 550;        // ~450–650 keeps frame times smooth on mobile
+const PARTICLES = 550;        // baseline active count at 1.0× density
+const POOL_CAP = PARTICLES * 2; // pool allocated once at the 2.0× ceiling
 const SEED = 20261015;
 const SPEED_SCALE = 320;      // visual multiplier over physical m/s
 const MAX_DT = 0.05;          // s: clamp after tab stalls
@@ -34,36 +40,6 @@ const HALO = 'rgba(9, 13, 26, 0.32)';   // faint dark casing along the tail
 const HALO_W = HEAD_W + 1.4;
 const HEAD_HALO = 'rgba(9, 13, 26, 0.5)'; // dark ring under the head dot
 
-const CYAN = [56, 189, 248];    // #38bdf8 katabatic
-const SILVER = [203, 213, 225]; // #cbd5e1 neutral
-const AMBER = [251, 191, 36];   // #fbbf24 anabatic
-
-// Thermal drive -> ribbon colour: silver at neutral, toward cyan (downslope)
-// or amber (upslope) with |drive|.
-function ribbonRgb(thermal) {
-  const t = Math.min(1, Math.abs(thermal) / 0.8);
-  const target = thermal >= 0 ? AMBER : CYAN;
-  return [
-    Math.round(SILVER[0] + (target[0] - SILVER[0]) * t),
-    Math.round(SILVER[1] + (target[1] - SILVER[1]) * t),
-    Math.round(SILVER[2] + (target[2] - SILVER[2]) * t),
-  ];
-}
-
-// CSS colour strings are built once per (rgb, alpha-tenth) and cached: the
-// ribbon re-strokes ~4,400 segments per frame and must not allocate per stroke.
-const COLOR_CACHE = new Map();
-function rgba(rgb, alpha) {
-  const a10 = Math.max(0, Math.min(10, Math.round(alpha * 10)));
-  const key = rgb[0] * 100000 + rgb[1] * 1000 + rgb[2] * 10 + a10;
-  let s = COLOR_CACHE.get(key);
-  if (s === undefined) {
-    s = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(a10 / 10).toFixed(1)})`;
-    COLOR_CACHE.set(key, s);
-  }
-  return s;
-}
-
 export class FlowCanvas {
   // onFrame (optional): called after every drawn frame. The MapLibre adapter
   // uses it to push the canvas through its image-source updateImage() path.
@@ -72,7 +48,11 @@ export class FlowCanvas {
     this.canvas.width = MIN_SIDE;
     this.canvas.height = MIN_SIDE;
     this.ctx = this.canvas.getContext('2d');
-    this.pool = createParticlePool(PARTICLES, SEED);
+    // Pool allocated once at the 2.0× ceiling: the density slider only moves
+    // `activeCount`, so dragging never recreates sources and never allocates.
+    this.pool = createParticlePool(POOL_CAP, SEED);
+    this._density = 1;
+    this._active = PARTICLES;
     this.field = null;
     this.visible = false;
     this._onFrame = onFrame ?? null;
@@ -107,6 +87,14 @@ export class FlowCanvas {
     else this._stop();
   }
 
+  // Density slider: 0.5×–2.0× of the 550-particle baseline. Clamped, applied
+  // instantly — the pool was allocated at the ceiling, so this is one integer.
+  setDensity(density) {
+    const d = Math.max(0.5, Math.min(2, density));
+    this._density = d;
+    this._active = Math.round(PARTICLES * d);
+  }
+
   _maybeStart() {
     if (this.visible && this.field && !this._raf && !document.hidden) this._start();
   }
@@ -124,7 +112,9 @@ export class FlowCanvas {
   _tick(now) {
     const dt = Math.min(MAX_DT, (now - this._last) / 1000);
     this._last = now;
-    stepParticles(this.pool, this.field, dt, { speedScale: SPEED_SCALE, stallSpeed: STALL });
+    stepParticles(this.pool, this.field, dt, {
+      speedScale: SPEED_SCALE, stallSpeed: STALL, activeCount: this._active,
+    });
     this._draw();
     if (this._onFrame) this._onFrame();
     this._raf = requestAnimationFrame(this._tick);
@@ -136,7 +126,7 @@ export class FlowCanvas {
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    for (let i = 0; i < pool.count; i++) this._drawParticle(i);
+    for (let i = 0; i < this._active; i++) this._drawParticle(i);
   }
 
   // One tadpole per particle: a round bright head dot with a subtle dark
@@ -181,14 +171,21 @@ export class FlowCanvas {
         count += 1;
       }
     }
-    const rgb = ribbonRgb(pool.thermal[i]);
+    // Speed-coupled visibility: calm air renders soft and quiet, brisk/stormy
+    // ridges crisp and bold — alpha gates the whole ribbon, brightness lifts
+    // the colour toward white-hot at speed.
+    const a = speedAlpha(pool.speed[i]);
+    const rgbBase = ribbonRgb(pool.thermal[i]);
+    const rgb = a >= 1 ? rgbBase
+      : brighten(rgbBase, ((a - SPEED_FLOOR) / (1 - SPEED_FLOOR)) * 0.3);
+    const headA = HEAD_A * a;
     if (count === 1) {
       // Freshly respawned: just the round head dot, no streak.
       ctx.fillStyle = HEAD_HALO;
       ctx.beginPath();
       ctx.arc(xs[0], ys[0], HEAD_R + 1, 0, 6.2832);
       ctx.fill();
-      ctx.fillStyle = rgba(rgb, HEAD_A);
+      ctx.fillStyle = rgba(rgb, headA);
       ctx.beginPath();
       ctx.arc(xs[0], ys[0], HEAD_R, 0, 6.2832);
       ctx.fill();
@@ -205,7 +202,7 @@ export class FlowCanvas {
     for (let k = 0; k < count - 1; k++) {
       const t = (count - 1 - k) / (count - 1); // 1 at head, 0 at tail
       const e = Math.pow(t, 1.25);             // graceful late widening
-      ctx.strokeStyle = rgba(rgb, TAIL_A + (HEAD_A - TAIL_A) * e);
+      ctx.strokeStyle = rgba(rgb, (TAIL_A + (HEAD_A - TAIL_A) * e) * a);
       ctx.lineWidth = TAIL_W + (HEAD_W - TAIL_W) * e;
       ctx.beginPath();
       const ax = k === 0 ? xs[0] : (xs[k] + xs[k - 1]) / 2;
@@ -223,7 +220,7 @@ export class FlowCanvas {
     ctx.beginPath();
     ctx.arc(xs[0], ys[0], HEAD_R + 1, 0, 6.2832);
     ctx.fill();
-    ctx.fillStyle = rgba(rgb, HEAD_A);
+    ctx.fillStyle = rgba(rgb, headA);
     ctx.beginPath();
     ctx.arc(xs[0], ys[0], HEAD_R, 0, 6.2832);
     ctx.fill();

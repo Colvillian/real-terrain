@@ -221,6 +221,12 @@ export class MapLibreAdapter extends ViewportAdapter {
     }
   }
 
+  // Density slider: scales the active particle count. The pool is allocated
+  // once at the 2.0× ceiling, so this never recreates sources or allocates.
+  setFlowDensity(density) {
+    if (this._flow) this._flow.setDensity(density);
+  }
+
   // Compass dial click: snap the camera back to true north.
   resetNorth() {
     this.map.easeTo({ bearing: 0, duration: 250 });
