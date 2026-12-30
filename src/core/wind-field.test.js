@@ -5,6 +5,7 @@ import { synthElevation } from '../core/terrain.js';
 import { analyzeLandforms, LANDFORM } from '../core/landforms.js';
 import { computeShadowMask } from '../core/shadow-cast.js';
 import { computeWindField, DEFAULT_WEATHER, THERMAL_COUPLING } from './wind-field.js';
+import { resetColdPool } from './cold-pool.js';
 
 // A plane rising to the NORTH: uphill = north, surface faces the southern sun.
 // Elevation 2 m per pixel row (y grows south), mpp = 10.
@@ -207,16 +208,146 @@ test('light wind keeps thermals alive; storm wind washes them to the floor', () 
   });
   const T = -south(0).vy[C]; // thermal alone, full strength
   assert.ok(T > 0.3, `thermals exist in calm air (${T})`);
-  // A 6 mph breeze is below the calm threshold: the thermal survives intact.
-  const breeze = -south(6 * MPH).vy[C];
-  assert.ok(Math.abs(breeze - (T + 6 * MPH)) < 1e-3,
-    `breeze keeps the full thermal (${breeze} vs ${T + 6 * MPH})`);
+  // A 4 mph breeze is below the calm threshold: the thermal survives intact.
+  const breeze = -south(4 * MPH).vy[C];
+  assert.ok(Math.abs(breeze - (T + 4 * MPH)) < 1e-3,
+    `breeze keeps the full thermal (${breeze} vs ${T + 4 * MPH})`);
+  // A 9 mph prevailing breeze overtakes the thermals: the drive term is
+  // trimmed toward (but never below) the coupling floor.
+  const gale = -south(9 * MPH).vy[C];
+  assert.ok(gale < T + 9 * MPH - 0.01 && gale > THERMAL_COUPLING.floor * T + 9 * MPH,
+    `prevailing wind overtakes the thermal (${gale})`);
   // A 20 mph storm keeps only the coupling floor fraction of the thermal.
   const storm = -south(20 * MPH).vy[C];
   assert.ok(Math.abs(storm - (THERMAL_COUPLING.floor * T + 20 * MPH)) < 0.01,
     `storm washes thermals to the floor (${storm})`);
   // The scalar drive field is wind-independent.
   assert.deepEqual(south(0).thermalDrive, south(20 * MPH).thermalDrive);
+});
+
+test('night drainage reads as a wind: steep clear-night slopes drain briskly', () => {
+  // A 30-degree plane rising north: full-drive katabatic drainage must move
+  // air at meter-per-second scale (katMs), not the old 1.6 m/s nudge.
+  const steep = makeTerrainPatch({
+    bounds: [[-1, -1], [1, -1], [1, 1], [-1, 1]],
+    width: 32, height: 32, metersPerPixel: 10,
+    elevation: (() => {
+      const e = new Float32Array(32 * 32);
+      for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) e[y * 32 + x] = 100 + (31 - y) * 5.77;
+      return e;
+    })(),
+  });
+  const f = computeWindField(steep, { sun: NIGHT_SUN, weather: { cloudCover: 0, windSpeedMs: 0 } });
+  assert.ok(meanRadial(f) < -0.7, `steep night drainage is brisk (${meanRadial(f)})`);
+});
+
+test('prevailing wind yields in the canyon: night drainage owns the draw', () => {
+  // East-west valley with steep walls either side of a flat floor at y=24.
+  // Under a 4 m/s prevailing south wind the drainage must still carry the
+  // draw flow downslope at a real speed — not drag it across the canyon.
+  const valley = makeTerrainPatch({
+    bounds: [[-1, -1], [1, -1], [1, 1], [-1, 1]],
+    width: 48, height: 48, metersPerPixel: 10,
+    elevation: (() => {
+      const e = new Float32Array(48 * 48);
+      for (let y = 0; y < 48; y++) for (let x = 0; x < 48; x++) {
+        const d = Math.min(1, Math.abs(y - 24) / 12);
+        e[y * 48 + x] = 100 + 70 * d * d - 1.0 * (x - 24);
+      }
+      return e;
+    })(),
+  });
+  const lf = analyzeLandforms(valley);
+  const f = computeWindField(valley, {
+    sun: NIGHT_SUN, landforms: lf,
+    weather: { windSpeedMs: 4, windFromDeg: 180, cloudCover: 0 },
+  });
+  let n = 0, sp = 0, radialDown = 0;
+  for (let i = 0; i < lf.classes.length; i++) {
+    if (lf.classes[i] !== LANDFORM.DRAW) continue;
+    n++; sp += f.speed[i];
+    const uphill = ((i / 48) | 0) < 24 ? -1 : 1; // north wall uphill = north
+    if (f.vy[i] * uphill < 0) radialDown++;
+  }
+  assert.ok(n > 20, 'valley patch has draw pixels');
+  assert.ok(sp / n > 0.3, `canyon flow keeps a real drainage speed (${sp / n})`);
+  assert.ok(radialDown / n > 0.7, `drainage carries the draw flow downslope (${radialDown / n})`);
+});
+
+test('wind crossing a thermal barrier sheds swirl; flat ground stays smooth', () => {
+  // North-south ridge (Gaussian crest along y): a west wind crosses it, so
+  // the curved flanks must shed divergence-free eddies — local rotation in
+  // the flow. The same wind over flat ground must stay perfectly smooth.
+  const ridge = makeTerrainPatch({
+    bounds: [[-1, -1], [1, -1], [1, 1], [-1, 1]],
+    width: 48, height: 48, metersPerPixel: 10,
+    elevation: (() => {
+      const e = new Float32Array(48 * 48);
+      for (let y = 0; y < 48; y++) for (let x = 0; x < 48; x++) {
+        const d = x - 24;
+        e[y * 48 + x] = 100 + 30 * Math.exp(-(d * d) / 50);
+      }
+      return e;
+    })(),
+  });
+  const flat = makeTerrainPatch({
+    bounds: [[-1, -1], [1, -1], [1, 1], [-1, 1]],
+    width: 48, height: 48, metersPerPixel: 10,
+    elevation: new Float32Array(48 * 48).fill(100),
+  });
+  const weather = { windSpeedMs: 4, windFromDeg: 270, cloudCover: 0 };
+  const curlAt = (f, x, y) => {
+    const R = 2, w = 48;
+    return Math.abs(
+      (f.vy[y * w + x + R] - f.vy[y * w + x - R])
+      - (f.vx[(y + R) * w + x] - f.vx[(y - R) * w + x]));
+  };
+  const fr = computeWindField(ridge, { sun: NIGHT_SUN, weather });
+  const ff = computeWindField(flat, { sun: NIGHT_SUN, weather });
+  let ridgeMax = 0;
+  for (let y = 4; y < 44; y++) for (let x = 4; x < 44; x++) {
+    ridgeMax = Math.max(ridgeMax, curlAt(fr, x, y));
+  }
+  let flatMax = 0;
+  for (let y = 4; y < 44; y++) for (let x = 4; x < 44; x++) {
+    flatMax = Math.max(flatMax, curlAt(ff, x, y));
+  }
+  assert.ok(ridgeMax > 0.005, `ridge crossing sheds swirl (${ridgeMax})`);
+  assert.ok(flatMax < 1e-6, `flat ground stays smooth (${flatMax})`);
+});
+
+test('cold pool makes the wind lift brief: shear erodes bottom drainage, calm re-holds it', () => {
+  // North-south valley with a flat floor (|x-24| <= 6) and a slight
+  // along-valley gradient so the floor drains south. The transient: a fresh
+  // pool drains at full strength; sustained shear erodes it so the drainage
+  // weakens (the wind's brief lift); calm rebuilds it and re-holds the bottom.
+  const valley = makeTerrainPatch({
+    bounds: [[-1, -1], [1, -1], [1, 1], [-1, 1]],
+    width: 48, height: 48, metersPerPixel: 10,
+    elevation: (() => {
+      const e = new Float32Array(48 * 48);
+      for (let y = 0; y < 48; y++) for (let x = 0; x < 48; x++) {
+        const d = Math.max(0, Math.abs(x - 24) - 6) / 6;
+        e[y * 48 + x] = 300 - 120 * Math.exp(-(d * d)) - 0.5 * y;
+      }
+      return e;
+    })(),
+  });
+  const bottom = 24 * 48 + 24; // flat canyon floor, mid-canyon
+  const calm = { windSpeedMs: 0, windFromDeg: 180, cloudCover: 0 };
+  const shear = { windSpeedMs: 4, windFromDeg: 180, cloudCover: 0 };
+  const drain = (f) => Math.hypot(f.vx[bottom], f.vy[bottom]);
+
+  resetColdPool();
+  const dFull = drain(computeWindField(valley, { sun: NIGHT_SUN, weather: calm, dtSec: 0 }));
+  assert.ok(dFull > 0.2, `fresh pool drains the floor briskly (${dFull})`);
+
+  computeWindField(valley, { sun: NIGHT_SUN, weather: shear, dtSec: 2 });
+  const dHeld = drain(computeWindField(valley, { sun: NIGHT_SUN, weather: calm, dtSec: 0 }));
+  assert.ok(dHeld < dFull * 0.8, `shear erodes the bottom drainage (${dHeld} vs ${dFull})`);
+
+  const dRebuilt = drain(computeWindField(valley, { sun: NIGHT_SUN, weather: calm, dtSec: 4 }));
+  assert.ok(dRebuilt > dHeld * 1.2, `calm re-holds the bottom (${dRebuilt} vs ${dHeld})`);
 });
 
 test('DEFAULT_WEATHER exposes the documented SI defaults', () => {

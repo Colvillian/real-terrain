@@ -14,6 +14,7 @@ import { sunPosition } from './sun-ephemeris.js';
 import { computeShadowMask } from './shadow-cast.js';
 import { analyzeLandforms, LANDFORM } from './landforms.js';
 import { boxMean } from './grid-filters.js';
+import { stepColdPool, POOL_HOLD } from './cold-pool.js';
 
 export const DEFAULT_WEATHER = {
   windSpeedMs: 3.0,
@@ -40,13 +41,26 @@ const DRAW_BLEND = 0.7;        // channelization: smoothed-gradient weight
 const DRAW_RADIUS_M = 120;     // channelization: smoothing radius (meters)
 const LEE_DOT = -0.35;         // leeward shelter threshold on dot(syn, uphill)
 const LEE_MAX_CUT = 0.6;       // max synoptic attenuation on steep lee faces
+const SWIRL_K = 0.40;          // shed rate: wind speed × barrier-crossing fraction
+const SWIRL_MAX = 1.2;         // m/s: cap on the shed eddy speed
+const SWIRL_RADIUS_M = 60;     // band-pass potential radius for the eddy curl
+const SWIRL_GAIN = 14;         // potential-gradient -> eddy-speed gain
+const SWIRL_MIN_CROSS = 0.05;  // wind component across uphill that sheds eddies
 const TANGENT_LO = 18;         // deg: tangent projection begins
 const TANGENT_HI = 35;         // deg: tangent projection complete
 const STALL_EPS = 0.02;        // m/s: radial-flow sign epsilon for stats
 
-// Thermal–synoptic coupling: full drive ~ms on steep slope; light synoptic air
-// (< calmMs) intact, storms to floor. ms < light-breeze speed: drift reads downwind.
-export const THERMAL_COUPLING = { ms: 1.6, calmMs: 4.0, washMs: 9.0, floor: 0.25 };
+// Thermal–synoptic coupling: anabatic drive ~ms on steep slope; the katabatic
+// side reads as a real drainage wind (katMs), not a 1 m/s nudge, so night flow
+// owns the canyon instead of drifting across it. Light synoptic air (< calmMs)
+// leaves thermals intact; a prevailing breeze starts to overtake them; storms
+// wash to the floor. ms < light-breeze speed: drift reads downwind.
+export const THERMAL_COUPLING = { ms: 1.6, katMs: 3.0, calmMs: 2.5, washMs: 9.0, floor: 0.25 };
+
+// Wall-clock dt tracking for the cold-pool transient: the solver steps the
+// pool once per call by the elapsed real time (clamped), or by env.dtSec
+// when the caller supplies one (tests, fast-forward).
+let lastSolveMs = 0;
 
 function patchCenter(bounds) {
   let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
@@ -139,9 +153,29 @@ export function computeWindField(patch, env = {}) {
   const lf = env.landforms ?? analyzeLandforms(patch);
   const { slopeDeg, aspectDeg, rsp, tpiBroad, classes } = lf;
 
+  // Cold-pool transient: step the stateful pool by the elapsed real time
+  // (or caller-supplied dtSec), then the pool depth scales the drainage
+  // wind and holds the synoptic wind down over pooled bottoms.
+  const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const dtSec = typeof env.dtSec === 'number' && env.dtSec >= 0
+    ? env.dtSec
+    : Math.min(0.5, Math.max(0, (nowMs - lastSolveMs) / 1000));
+  lastSolveMs = nowMs;
+  const driveArr = new Float32Array(n);
+  for (let i = 0; i < n; i++) driveArr[i] = thermalDriveAt(i, sun, shadow, lf, w);
+  const pool = stepColdPool(elevation, width, height, mpp, driveArr, w.windSpeedMs, dtSec);
+
   // Smoothed gradient for draw channelization: cold air drains down creeks.
   const rDraw = Math.max(1, Math.round(DRAW_RADIUS_M / mpp));
   const smooth = boxMean(elevation, width, height, rDraw);
+  // Finer smoothing for the swirl potential: fine - smooth is a band-pass
+  // that isolates crest bumps and draw heads without the broad terrain trend.
+  const rSwirl = Math.max(1, Math.round(SWIRL_RADIUS_M / mpp));
+  const fine = boxMean(elevation, width, height, rSwirl);
+  // Band-pass potential: fine relief minus the broad terrain trend. Its curl
+  // is divergence-free, so shed eddies swirl without injecting sources/sinks.
+  const psi = new Float32Array(n);
+  for (let i = 0; i < n; i++) psi[i] = fine[i] - smooth[i];
 
   const fromRad = w.windFromDeg * DEG;
   const synX = -Math.sin(fromRad), synY = Math.cos(fromRad); // east, south
@@ -159,7 +193,7 @@ export function computeWindField(patch, env = {}) {
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const i = y * width + x;
-      const drive = thermalDriveAt(i, sun, shadow, lf, w);
+      const drive = driveArr[i];
       thermalDrive[i] = drive;
 
       // Uphill unit vector from aspect (aspect = downhill compass direction).
@@ -168,9 +202,21 @@ export function computeWindField(patch, env = {}) {
       if (a >= 0) { const ar = a * DEG; ux = -Math.sin(ar); uy = Math.cos(ar); }
       const slopeSin = Math.sin(slopeDeg[i] * DEG);
 
-      // Slope-coupled thermal vector: positive drive pushes upslope.
-      let tvx = ux * slopeSin * drive * THERMAL_COUPLING.ms * thermScale;
-      let tvy = uy * slopeSin * drive * THERMAL_COUPLING.ms * thermScale;
+      // Slope-coupled thermal vector: positive drive pushes upslope at ms;
+      // negative drive is the katabatic drainage wind at katMs — strong enough
+      // to carry flow down the canyon against a prevailing breeze. Night
+      // drainage keeps a floor on gentle slopes too: cold air drains off even
+      // shallow facets, so a light breeze can't lift the whole windward side.
+      const tvMs = drive < 0 ? THERMAL_COUPLING.katMs : THERMAL_COUPLING.ms;
+      const tvSlope = drive < 0 ? 0.25 + slopeSin : slopeSin;
+      let tvx = ux * tvSlope * drive * tvMs * thermScale;
+      let tvy = uy * tvSlope * drive * tvMs * thermScale;
+      // The cold pool holds the bottom down: in the enclosed lows (draws)
+      // the deeper the pool, the weaker the drainage wind it spawns — the
+      // wind already pulled the cold air out of the bottom, so the
+      // entrainment phase is brief by design. Open-slope katabatics drain
+      // freely; the pool only modulates the draws and valley floor.
+      if (drive < 0 && classes[i] === LANDFORM.DRAW) { tvx *= pool[i]; tvy *= pool[i]; }
 
       // Draw channelization during katabatic drainage on DRAW pixels.
       if (drive < 0 && classes[i] === LANDFORM.DRAW) {
@@ -180,12 +226,17 @@ export function computeWindField(patch, env = {}) {
         const gy = (smooth[yd * width + x] - smooth[yu * width + x]) * 0.5 / mpp;
         const gm = Math.hypot(gx, gy);
         if (gm > 1e-6) {
-          // Blend local downslope with the broader smoothed downhill gradient.
-          let bx = -ux + DRAW_BLEND * (-gx / gm);
-          let by = -uy + DRAW_BLEND * (-gy / gm);
+          // Blend local downslope with the broader smoothed downhill gradient;
+          // strong drainage rides the smoothed canyon axis like a real creek,
+          // weak drainage keeps the local-downslope blend.
+          const blend = DRAW_BLEND + (1 - DRAW_BLEND) * Math.min(1, -drive);
+          let bx = -ux + blend * (-gx / gm);
+          let by = -uy + blend * (-gy / gm);
           const bm = Math.hypot(bx, by);
           if (bm > 1e-6) {
-            const k = slopeSin * -drive / bm; // preserve |vThermal|
+            // Drainage is driven by the smoothed valley gradient, not just the
+            // local facet slope: the flat canyon floor still runs a creek.
+            const k = (0.35 + slopeSin) * -drive * pool[i] / bm; // preserve |vThermal|
             tvx = bx * k;
             tvy = by * k;
           }
@@ -214,16 +265,42 @@ export function computeWindField(patch, env = {}) {
         const align = Math.abs(sx * Math.sin(a * DEG) - sy * Math.cos(a * DEG));
         mag *= 1.05 + 0.20 * align * align;
       } else if (cls === LANDFORM.DRAW) {
-        mag *= 0.45 - 0.20 * Math.min(1, rsp[i] / FOG_RSP);
+        // Synoptic shelter; strong drainage calms the canyon floor further so
+        // the drainage wind owns the channel instead of the prevailing wind.
+        mag *= Math.max(0, 0.45 - 0.20 * Math.min(1, rsp[i] / FOG_RSP)
+          - 0.25 * Math.min(1, -drive));
       }
       // Lee shelter: steep faces pointing away from the wind go calm.
       const dotUp = sx * ux + sy * uy;
       if (dotUp < LEE_DOT) {
         mag *= 1 - LEE_MAX_CUT * clamp01((-dotUp - 0.35) / 0.65);
       }
+      // Pooled bottoms hold the synoptic wind down: while the pool is deep
+      // the cold air is too dense for a light breeze to lift it.
+      if (drive < 0) mag *= 1 - POOL_HOLD * pool[i];
 
-      const fx = tvx + sx * mag;
-      const fy = tvy + sy * mag;
+      // Swirl: wind crossing a thermal barrier (ridge crests, draw walls)
+      // sheds divergence-free eddies — the curl of the band-passed terrain
+      // potential. The gate is the head-on fraction of the wind along the
+      // uphill axis: flow skimming a crest stays smooth, flow pushing into a
+      // face curls around it. Flat ground has no uphill vector, never sheds.
+      const synMag = Math.hypot(sx, sy);
+      const cross = synMag > 1e-6 ? Math.abs(sx * ux + sy * uy) / synMag : 0;
+      let swirlX = 0, swirlY = 0;
+      if (cross > SWIRL_MIN_CROSS) {
+        const shed = Math.min(SWIRL_MAX, SWIRL_K * mag * cross);
+        const xl = x > 0 ? x - 1 : x, xr = x < width - 1 ? x + 1 : x;
+        const yu = y > 0 ? y - 1 : y, yd = y < height - 1 ? y + 1 : y;
+        const dpx = (psi[y * width + xr] - psi[y * width + xl]) * 0.5 / mpp;
+        const dpy = (psi[yd * width + x] - psi[yu * width + x]) * 0.5 / mpp;
+        swirlX = shed * dpy * SWIRL_GAIN;   // curl: (dψ/dy, -dψ/dx)
+        swirlY = -shed * dpx * SWIRL_GAIN;
+        const sm = Math.hypot(swirlX, swirlY);
+        if (sm > SWIRL_MAX) { swirlX *= SWIRL_MAX / sm; swirlY *= SWIRL_MAX / sm; }
+      }
+
+      const fx = tvx + sx * mag + swirlX;
+      const fy = tvy + sy * mag + swirlY;
       vx[i] = fx;
       vy[i] = fy;
       const sp = Math.hypot(fx, fy);

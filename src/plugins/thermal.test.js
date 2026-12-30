@@ -4,6 +4,7 @@ import { makeTerrainPatch, synthElevation } from '../core/terrain.js';
 import { computeShadowMask } from '../core/shadow-cast.js';
 import { thermalPlugin, smoothDrive, THERMAL_DEAD } from './thermal.js';
 import { getLandformAnalysis } from './landforms.js';
+import { resetColdPool } from '../core/cold-pool.js';
 
 const patch = makeTerrainPatch({
   bounds: [[-1, -1], [1, -1], [1, 1], [-1, 1]],
@@ -19,8 +20,10 @@ test('thermalPlugin returns the documented shape', () => {
 });
 
 test('thermalPlugin is deterministic for the same inputs', () => {
-  const args = { date: new Date('2026-01-01'), weather: { sunAzimuth: 200, sunAltitude: 50, cloudCover: 0.2 } };
+  const args = { date: new Date('2026-01-01'), weather: { sunAzimuth: 200, sunAltitude: 50, cloudCover: 0.2 }, dtSec: 0 };
+  resetColdPool();
   const a = thermalPlugin(patch, args);
+  resetColdPool();
   const b = thermalPlugin(patch, args);
   assert.deepEqual(a.overlayRGBA, b.overlayRGBA);
 });
@@ -101,8 +104,10 @@ test('explicit env.shadow matches the lazy shadow path exactly', () => {
     Math.cos(sunAltitude * Math.PI / 180) * Math.cos(sunAzimuth * Math.PI / 180),
     Math.sin(sunAltitude * Math.PI / 180),
   ]);
-  const a = thermalPlugin(patch, { date, weather: { ...weather, sunAzimuth, sunAltitude }, shadow });
-  const b = thermalPlugin(patch, { date, weather: { ...weather, sunAzimuth, sunAltitude } });
+  resetColdPool();
+  const a = thermalPlugin(patch, { date, weather: { ...weather, sunAzimuth, sunAltitude }, shadow, dtSec: 0 });
+  resetColdPool();
+  const b = thermalPlugin(patch, { date, weather: { ...weather, sunAzimuth, sunAltitude }, dtSec: 0 });
   assert.deepEqual(a.vectorField.vx, b.vectorField.vx);
   assert.deepEqual(a.vectorField.vy, b.vectorField.vy);
   assert.deepEqual(a.overlayRGBA, b.overlayRGBA);
