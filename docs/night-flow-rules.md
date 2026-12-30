@@ -1,10 +1,12 @@
 # Night-flow rules — the physics and tuned constants of the night wind
 
-Design notes for `src/core/wind-field.js`, `src/core/cold-pool.js`, and the
-thermal plugin. Every rule here was decided against the real scene
-(Terrarium z12, bounds west −118.42 / south 48.62 / east −118.32 / north
-48.69, stitched at 512 px) and is regression-tested. Read this before
-touching the wind solver; the numbers below are the contract.
+Design notes for `src/core/wind-field.js`, `src/core/cold-pool.js`,
+`src/core/drainage-field.js`, `src/core/synoptic-shelter.js`,
+`src/core/barrier-swirl.js`, and the thermal plugin. Every rule here was
+decided against the real scene (Terrarium z12, bounds west −118.42 / south
+48.62 / east −118.32 / north 48.69, stitched at 512 px) and is
+regression-tested. Read this before touching the wind solver; the numbers
+below are the contract.
 
 ## 1. Coordinate and wind conventions
 - Grid row 0 is **north**; `vy` is **south-positive**.
@@ -16,92 +18,147 @@ touching the wind solver; the numbers below are the contract.
   katabatic (downslope, cold). Night drainage is negative drive.
 
 ## 2. Drainage owns gentle slopes at night
-- Night drainage slope factor is `THERMAL_COUPLING.floor (0.25) + slopeSin`:
-  cold air drains off **shallow** facets too, not just steep ones. Daytime
-  anabatic flow is untouched by this floor.
+- Night drainage slope factor is `floorRamp + slopeSin` with
+  `floorRamp = 0.25 · clamp01(slopeDeg / 3)`: cold air drains off shallow
+  facets too, ramped smoothly over 0..3° — a 0.2° plain stays calm, a 3°+
+  facet keeps full protection against light breezes. Daytime anabatic flow
+  is untouched by this floor.
 - Consequence (measured, 3 mph prevailing wind at 20:00): the wind must NOT
   lift the whole windward side. Before the floor fix the windward side was
-  27% upslope; after, 11–12% up / 87–88% down. Draw-seed particles climb
-  ≤ 1 m over a 60 s sim at 3 mph.
+  27% upslope; after, 15% up / 84% down. Draw-seed particles climb ≤ 2 m
+  over a 60 s sim at 3 mph (median 0).
 
-## 3. Channelization in draws
-- Draw pixels blend their drainage direction toward the **smoothed**
-  gradient (radius `DRAW_RADIUS_M = 120 m`, weight `DRAW_BLEND = 0.7`), so
-  cold air runs down the canyon axis instead of straight down the steepest
-  local facet. Side-slope feeders join the axis.
+## 3. Continuous curved drainage (`src/core/drainage-field.js`)
+The old binary `LANDFORM.DRAW` channelization boundary is **gone**. One
+WeakMap-cached field per TerrainPatch drives every night pixel:
+- `valleyWeight[i]` — smoothstep of the ~200 m-smoothed **true** enclosure
+  (`clamp01((relief − elev)/28)`): ~0 on ridge crests, ramping 0.2..0.7
+  across mid-to-lower finger flanks, approaching 1 in draws and valley
+  bottoms (0.68 measured on the synthetic V-canyon floor).
+- `axisX/axisY` — unit downhill of the ~300 m-smoothed DEM (`zBroad`): the
+  macro canyon axis, so creeks keep flowing down-valley across flat benches
+  and side spurs.
+- `pullX/pullY` — unit inward vector along +∇(enclosureSmooth), the
+  "magnetic" trough pull that bends air off side fingers in J-curves.
+  Faded to 0 where the gradient is small (`pullRef = 0.003` 1/m): crests
+  and the creek centerline never jitter.
+- `blendNightDrainage(localDown, idx, field)` mixes local downslope +
+  `0.30 · sin(π · valleyWeight)` trough pull + canyon axis ramping to
+  `axisMax = 0.85` weighted by valleyWeight and modulated by the cold pool
+  (`0.35 + 0.65 · pool`). Returns a unit vector; `[0, 0]` on flat ground
+  with no drainage weight. Daytime never touches this field.
+- Solver magnitude: `(floorRamp + slopeSin + 0.35 · dw · pool) · (−drive) ·
+  katMs · thermScale · hold`, `hold = 1 − dw · DRAIN_HOLD · (1 − pool)`,
+  `DRAIN_HOLD = 0.85`. No 3× cliff at any class boundary; quiet bottoms run
+  a cohesive creek. Measured on the synthetic V-canyon: floor 0.70 m/s due
+  east, centerline speed step 0.001 m/s/pixel, flank curves continuous.
 
-## 4. Ridge shelter (lee side)
-- Synoptic wind is attenuated on steep lee faces: threshold
-  `LEE_DOT = -0.35` on dot(synoptic, uphill), max cut `LEE_MAX_CUT = 0.6`.
-- Ridge exposure beats draw shelter: crests keep full synoptic speed,
-  bottoms lose it.
+## 4. Ridge shelter (lee side) — `src/core/synoptic-shelter.js`
+Shelter chain, in order: tangent-plane projection around spurs (18..35°),
+landform-class shelter, steep-lee attenuation, cold-pool hold-down.
+- Ridge: `mag *= 1.05 + 0.15 · clamp01(tpiBroad/20)`.
+- Saddle Venturi: `mag *= 1.05 + 0.20 · align²` only where the saddle has
+  an axis (`aspect ≥ 0`) — flat saddle centers get no boost.
+- Draw shelter: `mag *= max(0, 0.25 + 0.20 · clamp01(rsp / 0.25) −
+  0.25 · clamp01(−drive))` — the **deepest** valley floors (rsp → 0) get
+  the most shelter, upper gullies keep more of the prevailing wind. The
+  −drive term is strictly 0 in daytime, so a sunlit draw never gains extra
+  wind.
+- Lee: threshold `LEE_DOT = −0.35` on dot(synoptic, uphill), max cut
+  `LEE_MAX_CUT = 0.6`. Ridge exposure beats draw shelter.
+- Pool hold-down: `mag *= 1 − POOL_HOLD · pool`, `POOL_HOLD = 0.55`, only
+  when drive < 0.
 
-## 5. Swirl only where wind crosses a barrier head-on
+## 5. Swirl only where wind crosses a barrier head-on — `src/core/barrier-swirl.js`
 - Swirl is the divergence-free curl of a band-passed potential
-  ψ = fine(60 m) − broad(120 m) boxMean (`SWIRL_RADIUS_M = 60`).
-- Gate: only shed where the wind has a head-on component across the uphill
-  axis, `SWIRL_MIN_CROSS = 0.05`.
-- Shed rate `min(SWIRL_MAX, SWIRL_K · mag · cross)` with
-  `SWIRL_K = 0.40`, `SWIRL_MAX = 1.2 m/s` cap, potential-gradient gain
-  `SWIRL_GAIN = 14`. Flat ground stays smooth (curl ≈ 0 there).
-- Measured on the real scene at 20:00/9 mph: barrier curl mean 0.0081 /
-  max 0.0662 1/s; draw flow alignment with the canyon axis 90%.
+  ψ = fine(60 m) − broad(120 m) boxMean. Flat ground (zero gradient) sheds
+  nothing.
+- Gate: head-on fraction `cross = |dot(syn, uphill)| / |syn|` must exceed
+  `minCross = 0.05`.
+- Leeward bias: `leeW = clamp01((0.20 − dotUp) / 0.55)` — full shed on
+  faces turned away from the wind, zero on windward noses (dotUp ≥ 0.20).
+  A crest sheds downwind, not identically on both sides.
+- Shed rate `min(1.2, 0.40 · mag · cross · leeW)` m/s cap.
+- Handedness is wind-direction-aware: `hand = sign(sx·dpx + sy·dpy)` across
+  the potential gradient, so reversing the wind 180° reverses the eddy
+  rotation. Potential-gradient gain `gain = 14`.
+- Measured on the real scene at 20:00/9 mph: barrier curl mean 0.010 /
+  max 0.116 1/s (finite-difference curl over ridge pixels, per meter);
+  deep draw bottoms (valleyWeight ≥ 0.3) ride the canyon axis at 0.86
+  alignment, upper gullies follow their local slope.
 
 ## 6. The cold pool is stateful (`src/core/cold-pool.js`)
 The steady-state field cannot express the dusk transient: wind pulls cold
 air out of the bottom **briefly**, then the denser pool re-holds it down.
 - Per-pixel pool depth 0..1, cached per patch, keyed by
   `width x height @ mpp @ elevation[0],elevation[mid],elevation[n-1]`
-  (different patches never share a pool). `resetColdPool()` clears it.
+  (different patches never share a pool). `resetColdPool()` clears it. The
+  enclosure **supply** is computed once and cached with the pool.
 - **Seeding**: on first sight of a patch, each draining pixel starts at its
-  **enclosure** — how far below the 150 m-smoothed surroundings it sits,
-  `min(1, (relief − elev) · supplyGain/30)` with `supplyGain = 30`. Open
-  ground and sunlit pixels start empty; the valley floor starts full.
-- **Erosion**: synoptic shear erodes toward a local equilibrium
-  `eq = eqFloor + (1 − eqFloor)(1 − min(1, −drive))`, `eqFloor = 0.35`, at
-  rate `min(1, windMs / erodeMs)`, `erodeMs = 4.0`.
+  **enclosure** — true normalized depth `clamp01((relief − elev) /
+  supplyGain)` with `supplyGain = 28` (a 2 m dip stays shallow, 2/28 ≈
+  0.07; deep draws approach 1.0 smoothly, no binary clipping). Open ground
+  and sunlit pixels start empty.
+- **Erosion**: synoptic shear erodes toward a local equilibrium bounded by
+  the supply, `eq = supply · (0.15 + 0.35 · min(1, −drive))`, at rate
+  `min(1, windMs / erodeMs)`, `erodeMs = 4.0`, and **only while
+  pool > eq**. Stronger radiative cooling (larger −drive) raises the
+  equilibrium: a clear night resists shear better than an overcast one
+  (measured eq 0.110 clear vs 0.057 overcast). Supply 0 means eq 0: shear
+  can only reduce an existing pool, never invent one on a crest.
 - **Rebuild**: in calm (`windMs < rebuildMs = 1.2`) the pool rebuilds toward
-  its enclosure depth (the surrounding slopes feed it), rate
-  `min(1, (rebuildMs − windMs)/rebuildMs · 2)`.
+  its enclosure depth, rate `min(1, (rebuildMs − windMs)/rebuildMs · 2)`.
 - **Sunlit pixels** (drive ≥ 0) reset to 0 every step — the pool has lifted.
 - **Application in `computeWindField`** (only when drive < 0):
-  - draw drainage tv and channelization k multiplied by `pool[i]`;
-  - synoptic magnitude damped `mag *= 1 − POOL_HOLD · pool[i]`,
-    `POOL_HOLD = 0.55`, after lee shelter, before swirl.
+  - drainage magnitude carries the `0.35 · dw · pool` floor term and the
+    `hold` damping (§3);
+  - synoptic magnitude damped `mag *= 1 − POOL_HOLD · pool[i]`, after lee
+    shelter, before swirl.
   - Open-slope katabatics drain **freely** — the pool only modulates draws
     and the valley floor (steep-slope drainage test depends on this).
 - **dt**: `env.dtSec` when supplied (≥ 0; 0 = don't step), else wall-clock
-  delta since the last solve, clamped 0..0.5 s.
+  delta since the last solve, clamped 0..0.5 s. The **first frame of a
+  session has no previous solve — dt stays 0** instead of jumping.
 - Measured transient at 20:00/9 mph: fresh pool drains the bottom at
-  0.48 m/s → shear erodes to 0.30 in ~2.5 s → calm rebuilds to 0.55 →
-  wind returns, the lift repeats. That is the entrainment phase, by design.
+  1.29 m/s → sustained shear holds it at 1.28 (the pool resists) → calm
+  rebuilds to 1.39 → wind returns, the bottom drops back to 1.28. That is
+  the entrainment phase, by design.
 
 ## 7. The physical rule the whole night flow serves
 **At night the wind does not reach the canyon bottoms when ridges stand on
 top.** Measured at 20:00/9 mph/165°:
-- ridge crests 4.07 m/s, along-wind alignment 0.97;
-- open slopes 2.74 m/s, alignment 0.90;
-- draw bottoms 0.52 m/s, alignment −0.02 (that motion is drainage, not the
+- ridge crests 4.05 m/s, along-wind alignment 0.98;
+- open slopes 3.39 m/s, alignment 0.97;
+- draw bottoms 1.17 m/s, along-wind 0.28 (that motion is drainage, not the
   prevailing wind);
 - 51% of draw bottoms sit in the ridge lee (higher ground windward within
   400 m).
 The shallow stable nocturnal layer rides over the crests; the pooled
 stratification suppresses vertical mixing. The wind touches the bottom only
-in the brief entrainment transient (§6) and where a draw axis channels it
-(§3). Any change that makes bottoms "windy" at night breaks this rule.
+in the brief entrainment transient (§6) and where the drainage field carries
+it down-valley (§3). Any change that makes bottoms "windy" at night breaks
+this rule.
 
 ## 8. Regression reference numbers (20:00, clear, from 165°)
-- 3 mph: 11–12% up / 87–88% down; draw seeds never climb.
-- 9 mph: 31% up / 68% down; open-slope particles may climb (2% > 100 m).
-- Draw flow alignment 90%; barrier curl mean 0.0081 / max 0.0662 1/s.
+- 3 mph: 15% up / 84% down; draw seeds climb ≤ 2 m (median 0).
+- 9 mph: 35% up / 65% down; open-slope particles may climb (5% > 100 m).
+- Deep-draw axis alignment 0.86; barrier curl mean 0.010 / max 0.116 1/s.
 - Calm (0 mph): 0% up / 99% down — drainage owns everything.
-- `node --test src` must be 107/107 before pushing.
+- Adversarial suite (`night-physics.test.js`): ridge crest pool stays 0
+  under 9 mph for 5 s; clear-night eq 0.110 > overcast 0.057; 2 m dip
+  pools shallow; 0.2° plain calm at night; daytime draw gains no extra
+  wind; deep draw shelters more than upper draw; 180° wind reversal flips
+  swirl handedness; V-canyon flow curves continuously with zero centerline
+  jitter and a coherent 0.7 m/s floor creek.
+- `node --test src` must be 121/121 before pushing.
 
 ## 9. Determinism rules for tests
 The pool is stateful, so any test that compares two fields exactly must
 `resetColdPool()` before **each** call and pass `dtSec: 0` (wall-clock dt
 differs between runs). The thermal plugin threads `dtSec` through to
-`computeWindField` for exactly this reason.
+`computeWindField` for exactly this reason. The drainage field is
+WeakMap-cached per TerrainPatch — distinct patches always get distinct
+fields.
 
 ## 10. Scene reproduction recipe
 Terrarium z12 tiles over the bounds above, stitched at 512; date
