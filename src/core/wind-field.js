@@ -1,17 +1,19 @@
 // src/core/wind-field.js — coupled diurnal thermal + terrain-deflected wind.
 // Pure math only: no DOM, no MapLibre, no window. Node-testable. O(W·H).
+//
 // Grid: row y = 0 is NORTH, y grows SOUTH; x = 0 is WEST, x grows EAST.
 // vx = east m/s, vy = SOUTH m/s. windFromDeg blows FROM (met convention):
-// grid vector = [-sin, +cos]. Inputs: TerrainPatch plus { sun?, shadow?,
-// landforms?, weather?, date? }; precomputed inputs are reused, else lazy.
+// grid vector = [-sin, +cos] (east, south). Inputs: TerrainPatch plus
+// { sun?, shadow?, landforms?, weather?, date? }; precomputed shadow/
+// landforms are reused when supplied, else computed lazily.
 
 import { sunPosition } from './sun-ephemeris.js';
 import { computeShadowMask } from './shadow-cast.js';
-import { analyzeLandforms, LANDFORM } from './landforms.js';
-import { boxMean } from './grid-filters.js';
+import { analyzeLandforms } from './landforms.js';
 import { stepColdPool } from './cold-pool.js';
 import { shelterSynoptic } from './synoptic-shelter.js';
 import { buildSwirlPotential, barrierSwirl } from './barrier-swirl.js';
+import { drainageField, blendNightDrainage } from './drainage-field.js';
 
 export const DEFAULT_WEATHER = {
   windSpeedMs: 3.0,
@@ -34,12 +36,12 @@ const FOG_RSP = 0.25;          // valley-fog lid: valley-bottom rsp cutoff
 const FOG_DAMP = 0.15;         // valley-fog lid: upslope damping factor
 const RAIN_MIN = 0.2;          // mm/hr: rain downdraft activation
 const RAIN_INJECT = 0.5;       // evaporative negative drive at full rain
-const DRAW_BLEND = 0.7;        // channelization: smoothed-gradient weight
-const DRAW_RADIUS_M = 120;     // channelization: smoothing radius (meters)
 const STALL_EPS = 0.02;        // m/s: radial-flow sign epsilon for stats
+const DRAIN_HOLD = 0.85;       // cold-pool damping of the drainage vector
 
-// Thermal–synoptic coupling: katabatic drainage reads at katMs so night flow
-// owns the canyon; light synoptic air (< calmMs) leaves thermals intact.
+// Thermal–synoptic coupling: the katabatic side reads as a real drainage
+// wind (katMs), not a 1 m/s nudge, so night flow owns the canyon. Light
+// synoptic air (< calmMs) leaves thermals intact; storms wash to the floor.
 export const THERMAL_COUPLING = { ms: 1.6, katMs: 3.0, calmMs: 2.5, washMs: 9.0, floor: 0.25 };
 
 // Wall-clock dt tracking for the cold-pool transient: the solver steps the
@@ -63,8 +65,8 @@ function resolveSun(patch, env) {
   return sunPosition(env.date ?? new Date(), c.lat, c.lon);
 }
 
-// Effective weather: DEFAULT_WEATHER overridden by every finite supplied
-// field. Exported so plugins can report what they actually used.
+// Effective weather: DEFAULT_WEATHER overridden by every finite field the
+// caller supplied. Exported so plugins can report what they actually used.
 export function resolveWeather(weather) {
   const w = { ...DEFAULT_WEATHER };
   if (weather) {
@@ -108,8 +110,8 @@ function dayDriveAt(i, sun, shadow, lf, w) {
   return drive;
 }
 
-// Thermal drive per pixel, [-1, +1]: night drainage blends into daytime
-// across the ±TWILIGHT_DEG twilight band — the gradual dawn.
+// Thermal drive per pixel, [-1, +1]: night drainage blends into the daytime
+// field across the ±TWILIGHT_DEG twilight band — the gradual dawn.
 function thermalDriveAt(i, sun, shadow, lf, w) {
   const night = NIGHT_KAT * (1 - 0.70 * w.cloudCover) * katPool(lf.rsp[i]);
   const alt = sun.altitudeDeg;
@@ -137,7 +139,9 @@ export function computeWindField(patch, env = {}) {
   const lf = env.landforms ?? analyzeLandforms(patch);
   const { slopeDeg, aspectDeg, rsp, tpiBroad, classes } = lf;
 
-  // Cold-pool transient: step by elapsed real time (or env.dtSec); first frame dt stays 0.
+  // Cold-pool transient: step the stateful pool by the elapsed real time
+  // (or caller-supplied dtSec). The first frame of a session has no previous
+  // solve — dt stays 0 instead of jumping a half-second on initial load.
   const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const dtSec = typeof env.dtSec === 'number' && env.dtSec >= 0
     ? env.dtSec
@@ -148,10 +152,11 @@ export function computeWindField(patch, env = {}) {
   for (let i = 0; i < n; i++) driveArr[i] = thermalDriveAt(i, sun, shadow, lf, w);
   const pool = stepColdPool(elevation, width, height, mpp, driveArr, w.windSpeedMs, dtSec);
 
-  // Smoothed gradient for channelization; band-pass potential for the swirl.
-  const smooth = boxMean(elevation, width, height,
-    Math.max(1, Math.round(DRAW_RADIUS_M / mpp)));
+  // Barrier-swirl potential and the cached curved night drainage field; the
+  // solver attaches the current pool so the canyon-axis term rides it.
   const psi = buildSwirlPotential(elevation, width, height, mpp);
+  const drainField = drainageField(patch);
+  drainField.pool = pool;
 
   const fromRad = w.windFromDeg * DEG;
   const synX = -Math.sin(fromRad), synY = Math.cos(fromRad); // east, south
@@ -160,14 +165,18 @@ export function computeWindField(patch, env = {}) {
   const wash = smoothstep(clamp01((w.windSpeedMs - THERMAL_COUPLING.calmMs) / (THERMAL_COUPLING.washMs - THERMAL_COUPLING.calmMs)));
   const thermScale = 1 - (1 - THERMAL_COUPLING.floor) * wash;
 
+  // Shared scratch context for the per-pixel shelter/swirl helpers.
   const sctx = {
-    slopeDeg, aspectDeg, rsp, tpiBroad, classes, psi, mpp, width, height,
+    slopeDeg, aspectDeg, rsp, tpiBroad, classes, psi,
+    mpp, width, height,
     pool, drive: 0, windSpeedMs: w.windSpeedMs, synX, synY,
     sx: 0, sy: 0, mag: 0, dotUp: 0, ux: 0, uy: 0, swirlX: 0, swirlY: 0,
   };
 
-  const vx = new Float32Array(n), vy = new Float32Array(n);
-  const speed = new Float32Array(n), thermalDrive = new Float32Array(n);
+  const vx = new Float32Array(n);
+  const vy = new Float32Array(n);
+  const speed = new Float32Array(n);
+  const thermalDrive = new Float32Array(n);
   let sum = 0, max = 0, up = 0, down = 0;
 
   for (let y = 0; y < height; y++) {
@@ -182,44 +191,32 @@ export function computeWindField(patch, env = {}) {
       if (a >= 0) { const ar = a * DEG; ux = -Math.sin(ar); uy = Math.cos(ar); }
       const slopeSin = Math.sin(slopeDeg[i] * DEG);
 
-      // Slope-coupled thermal vector: anabatic at ms by day; katabatic at
-      // katMs by night, with a slope floor ramped over 0..3 deg so flat
-      // meadows stay calm. Daytime is untouched by the night floor.
-      const tvMs = drive < 0 ? THERMAL_COUPLING.katMs : THERMAL_COUPLING.ms;
+      // Slope-coupled thermal vector. Daytime: anabatic upslope at ms,
+      // untouched by the night floor. Night: one continuous curved drainage
+      // field (drainage-field.js) replaces the binary DRAW channelization —
+      // local downslope spills off the finger ridges, the magnetic trough
+      // pull bends it into the draws mid-flank, and the canyon axis carries
+      // it down-canyon in the bottoms. The magnitude keeps the katMs scale
+      // (no 3x cliff); the cold pool damps the vector where the drainage
+      // weight is high, so quiet bottoms run a cohesive 0.5-1.2 m/s creek.
+      // The night slope floor ramps over 0..3 deg: flat meadows stay calm.
       const floorRamp = 0.25 * clamp01(slopeDeg[i] / 3);
-      const tvSlope = drive < 0 ? floorRamp + slopeSin : slopeSin;
-      let tvx = ux * tvSlope * drive * tvMs * thermScale;
-      let tvy = uy * tvSlope * drive * tvMs * thermScale;
-      // The cold pool holds the bottom down: deeper pool, weaker drainage
-      // wind it spawns. Open-slope katabatics drain freely.
-      if (drive < 0 && classes[i] === LANDFORM.DRAW) { tvx *= pool[i]; tvy *= pool[i]; }
-
-      // Draw channelization during katabatic drainage on DRAW pixels.
-      if (drive < 0 && classes[i] === LANDFORM.DRAW) {
-        const xl = x > 0 ? x - 1 : x, xr = x < width - 1 ? x + 1 : x;
-        const yu = y > 0 ? y - 1 : y, yd = y < height - 1 ? y + 1 : y;
-        const gx = (smooth[y * width + xr] - smooth[y * width + xl]) * 0.5 / mpp;
-        const gy = (smooth[yd * width + x] - smooth[yu * width + x]) * 0.5 / mpp;
-        const gm = Math.hypot(gx, gy);
-        if (gm > 1e-6) {
-          // Blend local downslope with the broader smoothed downhill gradient.
-          const blend = DRAW_BLEND + (1 - DRAW_BLEND) * Math.min(1, -drive);
-          let bx = -ux + blend * (-gx / gm);
-          let by = -uy + blend * (-gy / gm);
-          const bm = Math.hypot(bx, by);
-          if (bm > 1e-6) {
-            // The flat canyon floor still runs a creek: magnitude keeps the
-            // katMs * thermScale scaling (no 3x cliff at the DRAW edge); the
-            // 0.35 floor base plus the pool hold quiet bottoms at 0.5-1.2 m/s.
-            const k = (0.35 + slopeSin) * -drive * pool[i]
-              * THERMAL_COUPLING.katMs * thermScale / bm;
-            tvx = bx * k;
-            tvy = by * k;
-          }
-        }
+      let tvx = 0, tvy = 0;
+      if (drive < 0) {
+        const dw = drainField.valleyWeight[i];
+        const [dx, dy] = blendNightDrainage(-ux, -uy, i, drainField);
+        const hold = 1 - dw * DRAIN_HOLD * (1 - pool[i]);
+        const mag = (floorRamp + slopeSin + 0.35 * dw * pool[i]) * -drive
+          * THERMAL_COUPLING.katMs * thermScale * hold;
+        tvx = dx * mag;
+        tvy = dy * mag;
+      } else {
+        tvx = ux * slopeSin * drive * THERMAL_COUPLING.ms * thermScale;
+        tvy = uy * slopeSin * drive * THERMAL_COUPLING.ms * thermScale;
       }
 
-      // Synoptic shelter, then the leeward-biased barrier swirl.
+      // Synoptic shelter (synoptic-shelter.js), then the leeward-biased,
+      // wind-direction-aware barrier swirl (barrier-swirl.js).
       sctx.drive = drive;
       const mag = shelterSynoptic(i, sctx);
       const { sx, sy, ux: sux, uy: suy } = sctx;
@@ -243,8 +240,11 @@ export function computeWindField(patch, env = {}) {
   return {
     width, height, metersPerPixel: mpp, vx, vy, speed, thermalDrive,
     stats: {
-      meanSpeedMs: n ? sum / n : 0, maxSpeedMs: max, computeMs,
-      upslopePct: n ? (up / n) * 100 : 0, downslopePct: n ? (down / n) * 100 : 0,
+      meanSpeedMs: n ? sum / n : 0,
+      maxSpeedMs: max,
+      upslopePct: n ? (up / n) * 100 : 0,
+      downslopePct: n ? (down / n) * 100 : 0,
+      computeMs,
     },
   };
 }
