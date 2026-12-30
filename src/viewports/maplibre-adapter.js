@@ -1,15 +1,12 @@
 import { ViewportAdapter } from './adapter.js';
-import { FlowCanvas } from './flow-canvas.js';
+import { FlowSource } from './flow-source.js';
+import { AloftRibbons } from './aloft-ribbons.js';
 import { BasemapStack } from './basemap-stack.js';
 import { ContourLayer } from './contour-layer.js';
 
 // Science overlay layer ids, in canonical z-order slots (above hillshade,
 // below hybrid reference rasters).
 const OVERLAY_IDS = ['shadows', 'thermal', 'flow-zones', 'landforms'];
-
-// Image sources map coordinates[0..3] to image corners TL, TR, BR, BL; patch
-// bounds are [SW, SE, NE, NW] — rotate or every draped raster mirrors N-S.
-const imageCoords = ([sw, se, ne, nw]) => [nw, ne, se, sw];
 
 // MapLibre GL JS viewport implementation.
 // ALL MapLibre-specific code lives in this file and nowhere else.
@@ -25,9 +22,9 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._overlayOpacity = 0.55;   // global science-overlay opacity (0..1)
     this._basemaps = null;         // BasemapStack, created on style load
     this._ready = false;
-    this._flow = null;          // FlowCanvas, created on first setFlowField
-    this._flowVisible = true;
-    this._pendingFlow = null;   // { field, bounds } queued until style load
+    this._flowSource = null;    // FlowSource, created once the map exists
+    this._aloft = null;         // AloftRibbons, created on first setAloftField
+    this._aloftVisible = true;  // aloft defaults on, matching Flow
     this._hillshadeDir = null;  // sun-synced illumination direction (deg)
     this.map = new maplibregl.Map({
       container,
@@ -40,6 +37,7 @@ export class MapLibreAdapter extends ViewportAdapter {
     });
     this.map.addControl(new maplibregl.NavigationControl(), 'top-right');
     this.map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
+    this._flowSource = new FlowSource(this.map);
     // Overlay frames are data URLs that cannot fail to load; the only error
     // an image source ever fires is the AbortError from updateImage when a
     // newer frame supersedes an in-flight load. MapLibre console-errors any
@@ -61,7 +59,7 @@ export class MapLibreAdapter extends ViewportAdapter {
       if (this._hillshadeDir != null) this._applyHillshadeDir();
       if (this.patch) this._fit();
       if (this._pendingOverlay) this._drawOverlay(this._pendingOverlay);
-      if (this._pendingFlow) this._applyFlow(this._pendingFlow);
+      this._flowSource.setReady(true);
       this._reorder();
     });
   }
@@ -171,61 +169,39 @@ export class MapLibreAdapter extends ViewportAdapter {
   }
 
   // --- Airflow particles ---------------------------------------------------
-  // Drape the FlowCanvas over the 3D DEM as a raster above the active overlay,
-  // pushed through the image-source updateImage() path (canvas sources stall).
+  // Ground flow: FlowCanvas draped over the 3D DEM as a raster above the
+  // active overlay (FlowSource owns the image-source lifecycle).
   setFlowField(field, bounds) {
-    this._flow = this._flow ?? new FlowCanvas({
-      onFrame: () => this._pushFlow(),
-    });
-    this._flow.setField(field);
-    this._pendingFlow = { field, bounds };
-    if (this._ready) this._applyFlow(this._pendingFlow);
-  }
-
-  _pushFlow() {
-    const src = this._ready ? this.map.getSource('flow') : null;
-    if (!src || !this._flow || src._request) return;
-    // updateImage() aborts any in-flight load and nulls the texture so the
-    // next paint re-uploads. Gating on _request (instead of a busy flag)
-    // guarantees no overlap: aborted loads fire source error events that
-    // would spam the console, and a skipped frame is invisible at 60 fps.
-    src.updateImage({ url: this._flow.canvas.toDataURL('image/png') });
-  }
-
-  _applyFlow({ bounds }) {
-    const src = this.map.getSource('flow');
-    if (!src) {
-      this.map.addSource('flow', {
-        type: 'image',
-        url: this._flow.canvas.toDataURL('image/png'),
-        coordinates: imageCoords(bounds),
-      });
-      this.map.addLayer({
-        id: 'flow',
-        type: 'raster',
-        source: 'flow',
-        paint: { 'raster-opacity': 0.95 },
-      });
-    }
-    // Image-source coordinates are the fixed patch bounds, set once at
-    // creation; the live canvas contents update every frame. Re-assert
-    // visibility and restore the canonical z-order (flow strictly on top).
-    this.setFlowVisible(this._flowVisible);
-    this._reorder();
+    this._flowSource.setField(field, bounds);
   }
 
   setFlowVisible(visible) {
-    this._flowVisible = visible;
-    if (this._flow) this._flow.setVisible(visible);
-    if (this._ready && this.map.getLayer('flow')) {
-      this.map.setLayoutProperty('flow', 'visibility', visible ? 'visible' : 'none');
-    }
+    this._flowSource.setVisible(visible);
   }
 
   // Density slider: scales the active particle count. The pool is allocated
   // once at the 2.0× ceiling, so this never recreates sources or allocates.
   setFlowDensity(density) {
-    if (this._flow) this._flow.setDensity(density);
+    this._flowSource.setDensity(density);
+  }
+
+  // --- Aloft canopy streamers ------------------------------------------------
+  // True-3D suspended ribbons on a screen-space canvas above the map. The
+  // field is rebuilt per weather scrub in app.js; the renderer owns its own
+  // rAF loop and particle pool.
+  setAloftField(aloft) {
+    this._aloft = this._aloft ?? new AloftRibbons({ map: this.map, patch: this.patch });
+    this._aloft.setField(aloft);
+    this._aloft.setVisible(this._aloftVisible);
+  }
+
+  setAloftVisible(visible) {
+    this._aloftVisible = visible;
+    if (this._aloft) this._aloft.setVisible(visible);
+  }
+
+  setAloftDensity(density) {
+    if (this._aloft) this._aloft.setDensity(density);
   }
 
   // Compass dial click: snap the camera back to true north.
@@ -233,18 +209,16 @@ export class MapLibreAdapter extends ViewportAdapter {
     this.map.easeTo({ bearing: 0, duration: 250 });
   }
 
-  // Tear everything down: pause the particle loop, drop the flow source.
+  // Tear everything down: pause the particle loops, drop the flow source.
   destroy() {
-    if (this._flow) this._flow.destroy();
-    this._flow = null;
-    if (this._ready) {
-      if (this.map.getLayer('flow')) this.map.removeLayer('flow');
-      if (this.map.getSource('flow')) this.map.removeSource('flow');
-    }
+    this._flowSource?.destroy();
+    this._flowSource?.remove();
+    this._aloft?.destroy();
     this.map.remove();
   }
 
   resize() {
     this.map.resize();
+    this._aloft?.resize();
   }
 }

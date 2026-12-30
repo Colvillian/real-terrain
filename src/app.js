@@ -18,6 +18,8 @@ import { wireWeather, MPH } from './hud/weather.js';
 import { wireBasemapControls } from './hud/basemap.js';
 import { wireWashControls } from './hud/wash.js';
 import { wireDensity } from './hud/density.js';
+import { hud } from './hud/refs.js';
+import { getAloftField } from './core/aloft-wind.js';
 
 // Real mountain test box (Kettle Crest / NE WA). Easy to swap.
 export const DEFAULT_BOUNDS = { west: -118.42, south: 48.62, east: -118.32, north: 48.69 };
@@ -59,63 +61,16 @@ register({ id: 'thermal', run: thermalPlugin });
 register({ id: 'flow-zones', run: flowZonesPlugin });
 
 // --- Layer state: Shadows/Heat are mutually exclusive ground-wash modes;
-// Flow and Zones are independent visibility toggles. Zones shares the opacity
-// slider with the washes. Defaults: Shadows On, Heat Off, Zones Off.
-const layers = { shadows: true, heat: false, flow: true, zones: false };
+// Flow, Aloft and Zones are independent visibility toggles. Zones shares the
+// opacity slider with the washes. Defaults: Shadows On, Heat Off, Zones Off,
+// Flow and Aloft On (the aloft canopy rides the same Density slider).
+const layers = { shadows: true, heat: false, flow: true, aloft: true, zones: false };
 const activeWash = () => (layers.shadows ? 'shadows' : layers.heat ? 'thermal' : null);
 
 // --- Weather state (SI internally; HUD converts) -----------------------------
 const weather = {
   windSpeedMs: 0, windFromDeg: 165, cloudCover: 0,
   precipMmHr: 0, tempC: 12, dewpointC: 5, source: 'default',
-};
-
-// --- HUD refs ----------------------------------------------------------------
-const hud = {
-  root: document.getElementById('hud'),
-  collapse: document.getElementById('hud-collapse'),
-  date: document.getElementById('hud-date'),
-  time: document.getElementById('hud-time'),
-  timeLabel: document.getElementById('hud-time-label'),
-  play: document.getElementById('hud-play'),
-  shadows: document.getElementById('hud-shadows'),
-  heat: document.getElementById('hud-heat'),
-  heatLegend: document.getElementById('hud-heat-legend'),
-  flow: document.getElementById('hud-flow'),
-  zones: document.getElementById('hud-zones'),
-  opacityRow: document.getElementById('hud-opacity-row'),
-  opacity: document.getElementById('hud-opacity'),
-  opacityLabel: document.getElementById('hud-opacity-label'),
-  density: document.getElementById('hud-density'),
-  densityLabel: document.getElementById('hud-density-label'),
-  basemaps: document.getElementById('hud-basemaps'),
-  localTime: document.getElementById('hud-local-time'),
-  az: document.getElementById('hud-az'),
-  el: document.getElementById('hud-el'),
-  ms: document.getElementById('hud-ms'),
-  wxToggle: document.getElementById('hud-wx-toggle'),
-  wxBadge: document.getElementById('hud-wx-badge'),
-  wx: document.getElementById('hud-wx'),
-  wxPresets: document.getElementById('hud-wx-presets'),
-  wind: document.getElementById('hud-wind'),
-  windLabel: document.getElementById('hud-wind-label'),
-  windFrom: document.getElementById('hud-windfrom'),
-  windFromLabel: document.getElementById('hud-windfrom-label'),
-  clouds: document.getElementById('hud-clouds'),
-  cloudsLabel: document.getElementById('hud-clouds-label'),
-  rain: document.getElementById('hud-rain'),
-  rainLabel: document.getElementById('hud-rain-label'),
-  wxMean: document.getElementById('hud-wx-mean'),
-  wxMax: document.getElementById('hud-wx-max'),
-  wxUp: document.getElementById('hud-wx-up'),
-  wxDown: document.getElementById('hud-wx-down'),
-  compass: document.getElementById('hud-compass'),
-  compassRing: document.getElementById('compass-ring'),
-  compassSun: document.getElementById('compass-sun'),
-  compassBeam: document.getElementById('compass-beam'),
-  compassStops: Array.from(document.querySelectorAll('.beam-stop')),
-  compassMoon: document.getElementById('compass-moon'),
-  compassReadout: document.getElementById('compass-readout'),
 };
 
 const fmtSlot = (slot) =>
@@ -168,6 +123,9 @@ function render() {
   const ms = performance.now() - t0;
 
   viewport.setFlowField(field, patch.bounds);
+  // Aloft canopy: terrain layer is WeakMap-cached per patch, so a weather
+  // scrub only rebuilds the cheap velocity arrays.
+  viewport.setAloftField(getAloftField(patch, weather));
 
   const label = fmtSlot(Number(hud.time.value));
   hud.timeLabel.textContent = label;
@@ -218,6 +176,7 @@ wireWeather(hud, weather, { patch, getDate: buildDate, schedule });
 wireWashControls(hud, layers, {
   onWash: render,
   onFlow: (on) => viewport.setFlowVisible(on),
+  onAloft: (on) => viewport.setAloftVisible(on),
   onZones: render,
   onOpacity: () => {
     const wash = activeWash();
@@ -229,8 +188,15 @@ wireWashControls(hud, layers, {
 });
 
 // Flow density slider: 0.5×–2.0× of the 550-particle baseline, applied
-// instantly against the pre-allocated pool (src/hud/density.js).
-wireDensity(hud, { onChange: (d) => viewport.setFlowDensity(d) });
+// instantly against the pre-allocated pool (src/hud/density.js). The aloft
+// canopy scales off the same slider against its own pre-allocated pool.
+wireDensity(hud, {
+  onChange: (d) => {
+    viewport.setFlowDensity(d);
+    viewport.setAloftDensity(d);
+  },
+});
+viewport.setAloftVisible(layers.aloft);
 
 // Compact panel collapse: everything but the header row hides.
 hud.collapse.addEventListener('click', () => {

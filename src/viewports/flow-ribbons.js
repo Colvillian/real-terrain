@@ -32,7 +32,7 @@ export function brighten(rgb, k) {
   ];
 }
 
-const ELECTRIC = [236, 72, 224];   // electric magenta-violet for turbulent air
+export const ELECTRIC = [236, 72, 224];   // electric magenta-violet for turbulent air
 const TURB_TINT_HI = 0.8;          // turbulence where the tint fully saturates
 
 // Turbulent tint: wobbling particles (turb above the wobble threshold) blend
