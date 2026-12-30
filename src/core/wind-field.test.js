@@ -42,6 +42,7 @@ test('output shape, lengths, and stats are documented and finite', () => {
   const f = computeWindField(plane, { sun: SOUTH_SUN, weather: {} });
   assert.equal(f.width, 32);
   assert.equal(f.height, 32);
+  assert.equal(f.metersPerPixel, 10);
   for (const k of ['vx', 'vy', 'speed', 'thermalDrive']) {
     assert.ok(f[k] instanceof Float32Array, k);
     assert.equal(f[k].length, 32 * 32, k);

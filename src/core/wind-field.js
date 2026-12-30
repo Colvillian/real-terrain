@@ -227,7 +227,7 @@ export function computeWindField(patch, env = {}) {
   const computeMs =
     (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
   return {
-    width, height, vx, vy, speed, thermalDrive,
+    width, height, metersPerPixel: mpp, vx, vy, speed, thermalDrive,
     stats: {
       meanSpeedMs: n ? sum / n : 0,
       maxSpeedMs: max,
