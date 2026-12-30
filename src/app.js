@@ -62,7 +62,7 @@ const layers = { shadows: true, flow: true };
 
 // --- Weather state (SI internally; HUD converts) -----------------------------
 const weather = {
-  windSpeedMs: 3.0, windFromDeg: 270, cloudCover: 0.15,
+  windSpeedMs: 0, windFromDeg: 165, cloudCover: 0,
   precipMmHr: 0, tempC: 12, dewpointC: 5, source: 'default',
 };
 
@@ -232,8 +232,12 @@ hud.collapse.addEventListener('click', () => {
 // 3D terrain and wind particles never flicker or stall on switch.
 wireBasemapControls(hud.basemaps, (id) => viewport.setBasemap(id));
 
-// Align weather state with the initial slider values, then first render.
+// Align weather + shadow opacity with the initial slider values, then first
+// render. The slider is the source of truth: setOverlayLayerOpacity records
+// the per-layer opacity before the style is ready, so the first shadow wash
+// paints at the slider's default instead of the adapter's global fallback.
 weather.windSpeedMs = Number(hud.wind.value) * MPH;
+viewport.setOverlayLayerOpacity('shadows', Number(hud.opacity.value) / 100);
 render();
 window.addEventListener('resize', () => viewport.resize());
 

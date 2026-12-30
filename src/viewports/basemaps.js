@@ -8,7 +8,7 @@
 // Layer ids reference BASEMAP_SOURCES; the stack builder adds them all once
 // and setBasemap() only toggles visibility — the map style is never rebuilt.
 
-export const DEFAULT_BASEMAP_ID = 'hybrid';
+export const DEFAULT_BASEMAP_ID = 'topo';
 
 // Terrarium DEM tiles. Used twice on purpose: 'dem' drives 3D terrain and a
 // second copy 'dem-shade' feeds the hillshade layer, because MapLibre warns
