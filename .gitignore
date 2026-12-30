@@ -1,0 +1,9 @@
+# dependencies (none required yet; no build step)
+node_modules/
+
+# logs
+*.log
+
+# OS junk
+.DS_Store
+Thumbs.db
