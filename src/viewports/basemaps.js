@@ -60,6 +60,9 @@ export const BASEMAP_SOURCES = {
   lidarBase: {
     type: 'raster', tiles: [USGS_RELIEF], tileSize: 256, minzoom: 12, maxzoom: 16,
     attribution: 'USGS The National Map',
+    // The service raster is near-white; trimming brightness keeps the
+    // sun-synced hillshade's shadows readable instead of washing out.
+    paint: { 'raster-brightness-max': 0.62, 'raster-contrast': 0.6 },
   },
 };
 
@@ -104,7 +107,7 @@ export const HILLSHADE_PRESETS = {
   full: { exaggeration: 1.0, shadowAlpha: 0.6, highlightAlpha: 0.7 },
   light: { exaggeration: 0.3, shadowAlpha: 0.3, highlightAlpha: 0.35 },
   // LiDAR: the shaded-relief raster is near-white, so directional shading
-  // carries the relief; stronger than "light", gentler than "full".
-  lidar: { exaggeration: 0.6, shadowAlpha: 0.5, highlightAlpha: 0.45 },
+  // carries the relief; strong enough to carve ridges out of the white.
+  lidar: { exaggeration: 0.85, shadowAlpha: 0.65, highlightAlpha: 0.3 },
   none: null,
 };

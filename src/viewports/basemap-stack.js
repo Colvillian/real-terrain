@@ -62,7 +62,7 @@ export class BasemapStack {
         id: layerId(sourceId),
         type: 'raster',
         source: sourceId,
-        paint: { 'raster-opacity': 1 },
+        paint: { 'raster-opacity': 1, ...(spec.paint || {}) },
       });
     }
     this.apply();
