@@ -1,1 +1,1 @@
-https://colvillian.github.io/thermals-3d/
+https://colvillian.github.io/Thermals-3d/
