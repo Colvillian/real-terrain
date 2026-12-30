@@ -41,14 +41,19 @@ export class ViewportAdapter {
   // eslint-disable-next-line no-unused-vars
   removeOverlay(id) { throw new Error('not implemented'); }
 
-  // Attach the animated airflow particle layer: `field` is a
-  // computeWindField() result, `bounds` the corner array the field covers.
+  // Attach the animated airflow particle layer and the slope-wind vector
+  // arrows: `field` is a computeWindField() result shared by both, `bounds`
+  // the corner array the field covers.
   // eslint-disable-next-line no-unused-vars
   setFlowField(field, bounds) { throw new Error('not implemented'); }
 
   // Show/hide the airflow particle layer.
   // eslint-disable-next-line no-unused-vars
   setFlowVisible(visible) { throw new Error('not implemented'); }
+
+  // Show/hide the slope-wind vector arrow layer (independent of flow).
+  // eslint-disable-next-line no-unused-vars
+  setVectorsVisible(visible) { throw new Error('not implemented'); }
 
   // Re-fit the map after a container resize.
   resize() { throw new Error('not implemented'); }

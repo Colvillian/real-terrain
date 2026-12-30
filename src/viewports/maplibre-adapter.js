@@ -1,5 +1,6 @@
 import { ViewportAdapter } from './adapter.js';
 import { FlowCanvas } from './flow-canvas.js';
+import { VectorCanvas } from './vector-canvas.js';
 import { BasemapStack } from './basemap-stack.js';
 import { ContourLayer } from './contour-layer.js';
 
@@ -24,6 +25,9 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._flow = null;          // FlowCanvas, created on first setFlowField
     this._flowVisible = true;
     this._pendingFlow = null;   // { field, bounds } queued until style load
+    this._vectors = null;       // VectorCanvas, created on first setFlowField
+    this._vectorsVisible = true;
+    this._pendingVectors = null;
     this._hillshadeDir = null;  // sun-synced illumination direction (deg)
     this.map = new maplibregl.Map({
       container,
@@ -50,6 +54,7 @@ export class MapLibreAdapter extends ViewportAdapter {
       if (this.patch) this._fit();
       if (this._pendingOverlay) this._drawOverlay(this._pendingOverlay);
       if (this._pendingFlow) this._applyFlow(this._pendingFlow);
+      if (this._pendingVectors) this._applyVectors(this._pendingVectors);
       this._reorder();
     });
   }
@@ -169,9 +174,19 @@ export class MapLibreAdapter extends ViewportAdapter {
       onFrame: () => this._pushFlow(),
     });
     this._flow.setField(field);
+    // Vectors share the same field solve: one computeWindField() drives both
+    // the particle ribbons and the arrow grid, and they toggle independently.
+    this._vectors = this._vectors ?? new VectorCanvas({
+      onFrame: () => this._pushVectors(),
+    });
+    this._vectors.setField(field);
     const pending = { field, bounds };
     this._pendingFlow = pending;
-    if (this._ready) this._applyFlow(pending);
+    this._pendingVectors = pending;
+    if (this._ready) {
+      this._applyFlow(pending);
+      this._applyVectors(pending);
+    }
   }
 
   _pushFlow() {
@@ -214,18 +229,58 @@ export class MapLibreAdapter extends ViewportAdapter {
     }
   }
 
+  // --- Slope-wind vector arrows --------------------------------------------
+  // Same image-source push path as the flow particles, but redrawn only when
+  // the field changes (setField), not every animation frame.
+  _pushVectors() {
+    const src = this._ready ? this.map.getSource('vectors') : null;
+    if (!src || !this._vectors || src._request) return;
+    src.updateImage({ url: this._vectors.canvas.toDataURL('image/png') });
+  }
+
+  _applyVectors({ bounds }) {
+    const src = this.map.getSource('vectors');
+    if (!src) {
+      this.map.addSource('vectors', {
+        type: 'image',
+        url: this._vectors.canvas.toDataURL('image/png'),
+        coordinates: bounds,
+      });
+      this.map.addLayer({
+        id: 'vectors',
+        type: 'raster',
+        source: 'vectors',
+        paint: { 'raster-opacity': 0.9 },
+      });
+    }
+    this.setVectorsVisible(this._vectorsVisible);
+    this._reorder();
+  }
+
+  setVectorsVisible(visible) {
+    this._vectorsVisible = visible;
+    if (this._vectors) this._vectors.setVisible(visible);
+    if (this._ready && this.map.getLayer('vectors')) {
+      this.map.setLayoutProperty('vectors', 'visibility', visible ? 'visible' : 'none');
+    }
+  }
+
   // Compass dial click: snap the camera back to true north.
   resetNorth() {
     this.map.easeTo({ bearing: 0, duration: 250 });
   }
 
-  // Tear everything down: pause the particle loop, drop the flow source.
+  // Tear everything down: pause the particle loop, drop the flow + vector sources.
   destroy() {
     if (this._flow) this._flow.destroy();
     this._flow = null;
+    if (this._vectors) this._vectors.destroy();
+    this._vectors = null;
     if (this._ready) {
       if (this.map.getLayer('flow')) this.map.removeLayer('flow');
       if (this.map.getSource('flow')) this.map.removeSource('flow');
+      if (this.map.getLayer('vectors')) this.map.removeLayer('vectors');
+      if (this.map.getSource('vectors')) this.map.removeSource('vectors');
     }
     this.map.remove();
   }
