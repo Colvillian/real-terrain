@@ -23,6 +23,7 @@ export class MapLibreAdapter extends ViewportAdapter {
     // Style loads async; queue patch/overlay until it is ready.
     this.map.on('load', () => {
       this._ready = true;
+      this._addDem();
       if (this.patch) this._fit();
       if (this._pendingOverlay) this._drawOverlay(this._pendingOverlay);
     });
@@ -64,6 +65,18 @@ export class MapLibreAdapter extends ViewportAdapter {
       source: id,
       paint: { 'raster-opacity': 0.75 },
     });
+  }
+
+  // Bonus: real 3D relief. raster-dem (Terrarium) + pitched terrain.
+  _addDem() {
+    if (this.map.getSource('dem')) return;
+    this.map.addSource('dem', {
+      type: 'raster-dem',
+      tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+      encoding: 'terrarium',
+      maxzoom: 14,
+    });
+    this.map.setTerrain({ source: 'dem', exaggeration: 1.0 });
   }
 
   resize() {
