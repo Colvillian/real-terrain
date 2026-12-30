@@ -9,7 +9,6 @@ import { computeShadowMask } from './core/shadow-cast.js';
 import { computeWindField } from './core/wind-field.js';
 import { register, run } from './plugins/registry.js';
 import { shadowsPlugin } from './plugins/shadows.js';
-import { thermalPlugin } from './plugins/thermal.js';
 import { getLandformAnalysis } from './plugins/landforms.js';
 import { loadDem } from './data/dem-loader.js';
 import { boundsToCorners } from './data/terrarium.js';
@@ -17,7 +16,6 @@ import { SunCompass } from './hud/sun-compass.js';
 import { Playback, nextSlot } from './hud/playback.js';
 import { wireWeather, MPH } from './hud/weather.js';
 import { wireBasemapControls } from './hud/basemap.js';
-import { wireLandformControls } from './hud/landforms.js';
 
 // Real mountain test box (Kettle Crest / NE WA). Easy to swap.
 export const DEFAULT_BOUNDS = { west: -118.42, south: 48.62, east: -118.32, north: 48.69 };
@@ -55,21 +53,30 @@ const viewport = new MapLibreAdapter(document.getElementById('map'), {
 viewport.setTerrainPatch(patch);
 
 register({ id: 'shadows', run: shadowsPlugin });
-register({ id: 'thermal', run: thermalPlugin });
+
+// --- Layer state: three independent toggles, all default On. ------------------
+// Shadows gates the shadow wash + its opacity row; Flow and Vectors are pure
+// viewport visibility toggles over the shared wind-field solve.
+const layers = { shadows: true, flow: true, vectors: true };
 
 // --- Weather state (SI internally; HUD converts) -----------------------------
 const weather = {
   windSpeedMs: 3.0, windFromDeg: 270, cloudCover: 0.15,
   precipMmHr: 0, tempC: 12, dewpointC: 5, source: 'default',
 };
-let flowVisible = true;
 
 // --- HUD refs ----------------------------------------------------------------
 const hud = {
+  root: document.getElementById('hud'),
+  collapse: document.getElementById('hud-collapse'),
   date: document.getElementById('hud-date'),
   time: document.getElementById('hud-time'),
   timeLabel: document.getElementById('hud-time-label'),
-  overlay: document.getElementById('hud-overlay'),
+  play: document.getElementById('hud-play'),
+  shadows: document.getElementById('hud-shadows'),
+  flow: document.getElementById('hud-flow'),
+  vectors: document.getElementById('hud-vectors'),
+  opacityRow: document.getElementById('hud-opacity-row'),
   opacity: document.getElementById('hud-opacity'),
   opacityLabel: document.getElementById('hud-opacity-label'),
   basemaps: document.getElementById('hud-basemaps'),
@@ -77,11 +84,6 @@ const hud = {
   az: document.getElementById('hud-az'),
   el: document.getElementById('hud-el'),
   ms: document.getElementById('hud-ms'),
-  lfRow: document.getElementById('hud-landforms'),
-  lfLegendRow: document.getElementById('hud-lf-legend'),
-  lfLegend: document.getElementById('hud-lf-legend-items'),
-  lfModes: document.getElementById('hud-lf-modes'),
-  flow: document.getElementById('hud-flow'),
   wxToggle: document.getElementById('hud-wx-toggle'),
   wxBadge: document.getElementById('hud-wx-badge'),
   wx: document.getElementById('hud-wx'),
@@ -104,7 +106,6 @@ const hud = {
   sunOrb: document.getElementById('hud-sun-orb'),
   sunAz: document.getElementById('hud-sun-az'),
   sunEl: document.getElementById('hud-sun-el'),
-  play: document.getElementById('hud-play'),
 };
 
 const fmtSlot = (slot) =>
@@ -117,9 +118,9 @@ function buildDate() {
   return new Date(y, m - 1, d, Math.floor(slot / 4), (slot % 4) * 15, 0, 0);
 }
 
-// Wind field for the particle layer. Shadow is cached per sun position and
-// landforms come from the shared WeakMap cache, so weather/slider scrubs
-// only re-run the cheap O(W·H) solve — never the geometry analyses.
+// Wind field for the particle + vector layers. Shadow is cached per sun
+// position and landforms come from the shared WeakMap cache, so weather/slider
+// scrubs only re-run the cheap O(W·H) solve — never the geometry analyses.
 let shadowCache = { key: '', shadow: null };
 function flowField(date) {
   const sun = sunPosition(date, CENTER.lat, CENTER.lon);
@@ -138,27 +139,20 @@ function flowField(date) {
 
 function render() {
   const date = buildDate();
-  const overlay = hud.overlay.value;
   const t0 = performance.now();
-  const out = overlay === 'off' ? null
-    : run(overlay, patch, overlay === 'landforms' ? { date, landformMode: landforms.getMode() } : { date, weather });
+  // Shadow wash: only while the Shadows pill is On.
+  const out = layers.shadows ? run('shadows', patch, { date, weather }) : null;
   const ms = performance.now() - t0;
 
   if (out) {
-    viewport.setOverlayTexture(out.id, patch.bounds, out.overlayRGBA);
+    viewport.setOverlayTexture('shadows', patch.bounds, out.overlayRGBA);
   } else {
     viewport.removeOverlay('shadows');
-    viewport.removeOverlay('thermal');
-    viewport.removeOverlay('landforms');
   }
 
-  // Airflow particles: reuse the thermal plugin's field when it just solved
-  // one, otherwise solve here. Runs over every overlay mode, including Off.
-  const field = out?.id === 'thermal' ? out.vectorField : flowField(date);
+  // One wind-field solve drives both the particle ribbons and the arrow grid.
+  const field = flowField(date);
   viewport.setFlowField(field, patch.bounds);
-
-  // Landform sub-row only while the Landforms overlay is active.
-  landforms.setVisible(overlay === 'landforms');
 
   const label = fmtSlot(Number(hud.time.value));
   hud.timeLabel.textContent = label;
@@ -183,13 +177,14 @@ function schedule() {
   if (rafId) return;
   rafId = requestAnimationFrame(() => { rafId = 0; render(); });
 }
-for (const el of [hud.date, hud.time, hud.overlay]) {
+for (const el of [hud.date, hud.time]) {
   el.addEventListener('input', schedule);
 }
-// Overlay opacity: instantaneous paint change — no physics recomputation.
+// Shadow opacity: scoped to the shadows overlay — instantaneous paint change,
+// no physics recomputation.
 hud.opacity.addEventListener('input', () => {
   hud.opacityLabel.textContent = `${hud.opacity.value}%`;
-  viewport.setOverlayOpacity(Number(hud.opacity.value) / 100);
+  viewport.setOverlayLayerOpacity('shadows', Number(hud.opacity.value) / 100);
 });
 // Manual slider drag stops ONLY the clock; particles keep flowing.
 hud.time.addEventListener('input', () => playback.stop());
@@ -209,18 +204,34 @@ const playback = new Playback({
 
 wireWeather(hud, weather, { patch, getDate: buildDate, schedule });
 
-// Flow pill: toggle the particle layer.
+// Layer pills: independent toggles. Shadows also gates its opacity row.
+function setPill(btn, on) {
+  btn.classList.toggle('on', on);
+  btn.setAttribute('aria-pressed', String(on));
+}
+hud.shadows.addEventListener('click', () => {
+  layers.shadows = !layers.shadows;
+  setPill(hud.shadows, layers.shadows);
+  hud.opacityRow.hidden = !layers.shadows;
+  render();
+});
 hud.flow.addEventListener('click', () => {
-  flowVisible = !flowVisible;
-  hud.flow.classList.toggle('on', flowVisible);
-  viewport.setFlowVisible(flowVisible);
+  layers.flow = !layers.flow;
+  setPill(hud.flow, layers.flow);
+  viewport.setFlowVisible(layers.flow);
+});
+hud.vectors.addEventListener('click', () => {
+  layers.vectors = !layers.vectors;
+  setPill(hud.vectors, layers.vectors);
+  viewport.setVectorsVisible(layers.vectors);
 });
 
-// Landform mode buttons + legend (widget lives in src/hud/landforms.js).
-const landforms = wireLandformControls(
-  { row: hud.lfRow, legendRow: hud.lfLegendRow, legend: hud.lfLegend, modes: hud.lfModes },
-  schedule,
-);
+// Compact panel collapse: everything but the header row hides.
+hud.collapse.addEventListener('click', () => {
+  const collapsed = hud.root.classList.toggle('collapsed');
+  hud.collapse.textContent = collapsed ? '▸ Show panel' : '▾ Hide panel';
+  hud.collapse.setAttribute('aria-expanded', String(!collapsed));
+});
 
 // Basemap segmented selector: visibility toggles only — no style rebuild, so
 // 3D terrain and wind particles never flicker or stall on switch.
@@ -232,4 +243,4 @@ render();
 window.addEventListener('resize', () => viewport.resize());
 
 // Debug/audit handle (harmless in production; used by console checks).
-window.__rt = { viewport, patch, weather, compass, playback };
+window.__rt = { viewport, patch, weather, compass, playback, layers };
