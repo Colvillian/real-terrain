@@ -1,14 +1,9 @@
 // src/viewports/aloft-ribbons.js — true-3D suspended aloft wind streamers.
-// A screen-space canvas over the map: every ribbon point is a real world
-// coordinate (lon, lat, z metres ASL) projected through MapLibre's 3D camera
-// matrix each frame, so the canopy floats above the terrain, parallaxes with
-// the camera, and lifts off the ground plane under pitch. Terrain
-// exaggeration is 1.0 (basemap-stack.js), so aloft z projects 1:1.
-//
-// Projection convention (verified numerically against map.project): x =
-// (lon+180)/360, y = the standard mercator lat formula, z = alt /
-// (2*pi*R*cos(lat)), R = 6371008.8 m; clip = mercatorMatrix * [x,y,z,1]
-// (column-major), divide by clip.w; screen y = (0.5 - clip.y/w*0.5)*H.
+// Screen-space canvas: every point is a real world coordinate (lon, lat, z
+// metres ASL) projected through MapLibre's 3D camera matrix each frame, so
+// the canopy floats above the terrain and parallaxes under pitch. Projection
+// (verified vs map.project): x = (lon+180)/360, y = mercator lat, z = alt /
+// (2*pi*R*cos(lat)); clip = mercatorMatrix*[x,y,z,1]/w; screen y flips.
 
 import {
   createAloftPool, stepAloft, readAloftTrail,
@@ -17,8 +12,8 @@ import {
 import { speedAlpha, SPEED_FLOOR } from '../core/particle-advect.js';
 import { brighten, rgba, ELECTRIC } from './flow-ribbons.js';
 
-const SEED = 20261230, SPEED_SCALE = 150; // seed / visual m/s multiplier
-const MAX_DT = 0.05, TRAIL_EVERY = 3; // clamp after stalls / record every 3 ticks
+const SEED = 20261230, SPEED_SCALE = 15; // seed / visual m/s multiplier
+const MAX_DT = 0.05, TRAIL_EVERY = 24, CALM_MS = 0.4; // stall clamp / record cadence / calm gate
 const CIRC = 2 * Math.PI * 6371008.8; // MapLibre's MercatorCoordinate z reference
 const ICE = [205, 220, 238];          // silver-ice cool-white base
 const HEAD_W = 1.5, TAIL_W = 0.25;    // ribbon width under head / hairline tip
@@ -44,7 +39,7 @@ export class AloftRibbons {
     this.resize();
     this.pool = createAloftPool(ALOFT_CAP, SEED); // allocated at the 2.0× ceiling
     this._density = 1;
-    this._active = ALOFT_BASE;
+    this._active = ALOFT_BASE; this._calmFade = 1;
     this.field = null;
     this.visible = false;
     this._raf = 0;
@@ -105,6 +100,8 @@ export class AloftRibbons {
   _tick(now) {
     const dt = Math.min(MAX_DT, (now - this._last) / 1000);
     this._last = now;
+    // Calm air freezes the pool; fade the canopy out, never hang frozen streamers.
+    this._calmFade += ((this.field.windSpeedMs < CALM_MS ? 0 : 1) - this._calmFade) * Math.min(1, 6 * dt);
     stepAloft(this.pool, this.field, dt, {
       speedScale: SPEED_SCALE, trailEvery: TRAIL_EVERY, activeCount: this._active,
     });
@@ -128,9 +125,12 @@ export class AloftRibbons {
   _draw() {
     const { ctx } = this;
     ctx.clearRect(0, 0, this._w, this._h);
+    if (this._calmFade < 0.02) return; // fully faded: nothing to draw
+    ctx.globalAlpha = this._calmFade;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     for (let i = 0; i < this._active; i++) this._drawParticle(i);
+    ctx.globalAlpha = 1;
   }
 
   _drawParticle(i) {
