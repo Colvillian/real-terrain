@@ -14,6 +14,7 @@ import { stepColdPool } from './cold-pool.js';
 import { shelterSynoptic } from './synoptic-shelter.js';
 import { buildSwirlPotential, barrierSwirl } from './barrier-swirl.js';
 import { drainageField, blendNightDrainage } from './drainage-field.js';
+import { patchCenter } from './terrain.js';
 
 export const DEFAULT_WEATHER = {
   windSpeedMs: 3.0,
@@ -47,17 +48,6 @@ export const THERMAL_COUPLING = { ms: 1.6, katMs: 3.0, calmMs: 2.5, washMs: 9.0,
 // Wall-clock dt tracking for the cold-pool transient: the solver steps the
 // pool by the elapsed real time (clamped), or by env.dtSec when supplied.
 let lastSolveMs = 0;
-
-function patchCenter(bounds) {
-  let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
-  for (const [lon, lat] of bounds) {
-    if (lon < w) w = lon;
-    if (lon > e) e = lon;
-    if (lat < s) s = lat;
-    if (lat > n) n = lat;
-  }
-  return { lat: (n + s) / 2, lon: (w + e) / 2 };
-}
 
 function resolveSun(patch, env) {
   if (env.sun) return env.sun;
@@ -177,6 +167,9 @@ export function computeWindField(patch, env = {}) {
   const vy = new Float32Array(n);
   const speed = new Float32Array(n);
   const thermalDrive = new Float32Array(n);
+  // Component split for flow diagnostics: thermal vs synoptic+swirl flow.
+  const thermVx = new Float32Array(n), synVx = new Float32Array(n);
+  const thermVy = new Float32Array(n), synVy = new Float32Array(n);
   let sum = 0, max = 0, up = 0, down = 0;
 
   for (let y = 0; y < height; y++) {
@@ -222,8 +215,14 @@ export function computeWindField(patch, env = {}) {
       const { sx, sy, ux: sux, uy: suy } = sctx;
       barrierSwirl(x, y, i, sctx);
 
-      const fx = tvx + sx * mag + sctx.swirlX;
-      const fy = tvy + sy * mag + sctx.swirlY;
+      // Component split: thermal (tvx/tvy) + synoptic&swirl (svx/svy).
+      // vx = thermVx + synVx, vy = thermVy + synVy, bit-for-bit.
+      const svx = sx * mag + sctx.swirlX;
+      const svy = sy * mag + sctx.swirlY;
+      const fx = tvx + svx;
+      const fy = tvy + svy;
+      thermVx[i] = tvx; thermVy[i] = tvy;
+      synVx[i] = svx; synVy[i] = svy;
       vx[i] = fx;
       vy[i] = fy;
       const sp = Math.hypot(fx, fy);
@@ -239,6 +238,7 @@ export function computeWindField(patch, env = {}) {
   const computeMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
   return {
     width, height, metersPerPixel: mpp, vx, vy, speed, thermalDrive,
+    thermVx, thermVy, synVx, synVy,
     stats: {
       meanSpeedMs: n ? sum / n : 0,
       maxSpeedMs: max,

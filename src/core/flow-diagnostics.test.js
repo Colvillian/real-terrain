@@ -1,0 +1,134 @@
+// Tests for flow-diagnostics: the clash gate/angle factor, shear seams, the
+// turbulence formula + smoothing, convergence/separation with the dead-calm
+// gate, and map range/shape/stats consistency. Fields are built directly as
+// computeWindField() results — diagnostics only reads arrays.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { computeFlowDiagnostics, TURB_WOBBLE } from './flow-diagnostics.js';
+
+const W = 32, H = 32, MPP = 10;
+
+// fill(x, y) -> [thermVx, thermVy, synVx, synVy]; vx/vy/speed are assembled.
+function makeField(fill) {
+  const n = W * H;
+  const vx = new Float32Array(n), vy = new Float32Array(n);
+  const thermVx = new Float32Array(n), thermVy = new Float32Array(n);
+  const synVx = new Float32Array(n), synVy = new Float32Array(n);
+  const speed = new Float32Array(n);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      const [tvx, tvy, svx, svy] = fill(x, y);
+      thermVx[i] = tvx; thermVy[i] = tvy; synVx[i] = svx; synVy[i] = svy;
+      vx[i] = tvx + svx; vy[i] = tvy + svy;
+      speed[i] = Math.hypot(vx[i], vy[i]);
+    }
+  }
+  return {
+    width: W, height: H, metersPerPixel: MPP,
+    vx, vy, speed, thermVx, thermVy, synVx, synVy,
+    thermalDrive: new Float32Array(n),
+  };
+}
+
+const idx = (x, y) => y * W + x;
+
+test('clash: opposed streams saturate, aligned and sub-gate flows read zero', () => {
+  // Opposed 2 m/s streams: geometric mean 2 opens the gate, dot = -1 -> 1.
+  const opposed = computeFlowDiagnostics(makeField(() => [2, 0, -2, 0]));
+  assert.ok(opposed.clash[idx(16, 16)] > 0.99, 'opposed clash saturates');
+  // Aligned streams: dot = +1 -> angle factor 0.
+  const aligned = computeFlowDiagnostics(makeField(() => [2, 0, 2, 0]));
+  assert.equal(aligned.clash[idx(16, 16)], 0);
+  // Orthogonal streams: dot = 0 -> angle factor exactly 0.5, gate open.
+  const ortho = computeFlowDiagnostics(makeField(() => [2, 0, 0, 2]));
+  assert.ok(Math.abs(ortho.clash[idx(16, 16)] - 0.5) < 1e-6, 'ortho clash 0.5');
+  // Sub-gate: geometric mean 0.1 m/s stays fully closed.
+  const weak = computeFlowDiagnostics(makeField(() => [0.1, 0, -0.1, 0]));
+  assert.equal(weak.clash[idx(16, 16)], 0, 'sub-gate clash closed');
+});
+
+test('shear: a vy seam reads full-scale, uniform flow reads zero', () => {
+  // vy flips sign across the vertical seam x=16: central differences see the
+  // full 6 m/s jump over 2 px -> |dvy/dx| = 0.3 1/s, three times SHEAR_FULL.
+  const seam = computeFlowDiagnostics(makeField(
+    (x) => [0, 0, 0, x < W / 2 ? 3 : -3],
+  ));
+  assert.ok(seam.shear[idx(15, 16)] > 0.99, 'seam column 15 saturated');
+  assert.ok(seam.shear[idx(16, 16)] > 0.99, 'seam column 16 saturated');
+  assert.equal(seam.shear[idx(4, 16)], 0, 'far from seam: zero shear');
+  // Uniform flow: no velocity gradient anywhere.
+  const uniform = computeFlowDiagnostics(makeField(() => [1, 2, 0.5, -0.5]));
+  for (let i = 0; i < uniform.shear.length; i++) {
+    assert.ok(uniform.shear[i] < 1e-6, `uniform shear @${i}`);
+  }
+});
+
+test('turbulence: 0.65·clash + 0.55·shear, smoothed but locally faithful', () => {
+  // Uniform opposed streams: clash 1, shear 0 -> turbulence exactly 0.65
+  // everywhere (boxMean of a constant is the constant).
+  const opposed = computeFlowDiagnostics(makeField(() => [1.5, 0, -1.5, 0]));
+  for (let i = 0; i < opposed.turbulence.length; i++) {
+    assert.ok(Math.abs(opposed.turbulence[i] - 0.65) < 1e-6, `turb @${i}`);
+  }
+  // Left half opposed (clash 1), right half aligned (clash 0): the smoothed
+  // map keeps 0.65 in the deep left interior and 0 in the deep right.
+  const mixed = computeFlowDiagnostics(makeField(
+    (x) => (x < W / 2 ? [1.5, 0, -1.5, 0] : [1.5, 0, 1.5, 0]),
+  ));
+  assert.ok(Math.abs(mixed.turbulence[idx(8, 16)] - 0.65) < 1e-6, 'left interior');
+  assert.ok(mixed.turbulence[idx(24, 16)] < 1e-6, 'right interior');
+  // Shear-only field: turbulence follows the 0.55·shear branch. The seam is
+  // two columns wide, so the 3×3 boxMean dilutes the saturated 0.55 to ~0.37.
+  const shearOnly = computeFlowDiagnostics(makeField(
+    (x) => [0, 0, 0, x < W / 2 ? 3 : -3],
+  ));
+  const seamTurb = shearOnly.turbulence[idx(15, 16)];
+  assert.ok(seamTurb > 0.3 && seamTurb < 0.55, `shear branch smoothed: ${seamTurb}`);
+});
+
+test('convergence/separation: inward seam converges, outward separates, calm is zero', () => {
+  // Flow toward the seam (left +1, right -1): negative divergence there.
+  const conv = computeFlowDiagnostics(makeField(
+    (x) => [x < W / 2 ? 1 : -1, 0, 0, 0],
+  ));
+  assert.ok(conv.convergence[idx(15, 16)] > 0.3, 'convergence at seam');
+  assert.equal(conv.separation[idx(15, 16)], 0, 'no separation at seam');
+  assert.equal(conv.convergence[idx(2, 16)], 0, 'calm interior converges nothing');
+  // Flow away from the seam: the mirror image.
+  const sep = computeFlowDiagnostics(makeField(
+    (x) => [x < W / 2 ? -1 : 1, 0, 0, 0],
+  ));
+  assert.ok(sep.separation[idx(15, 16)] > 0.3, 'separation at seam');
+  assert.equal(sep.convergence[idx(15, 16)], 0, 'no convergence at seam');
+  // Dead calm: the speed gate forces both maps to exactly zero.
+  const calm = computeFlowDiagnostics(makeField(() => [0, 0, 0, 0]));
+  for (let i = 0; i < calm.convergence.length; i++) {
+    assert.equal(calm.convergence[i], 0, `calm conv @${i}`);
+    assert.equal(calm.separation[i], 0, `calm sep @${i}`);
+  }
+});
+
+test('maps are 0..1 Float32Arrays and stats agree with the maps', () => {
+  const d = computeFlowDiagnostics(makeField(
+    (x, y) => (x < W / 2 ? [1.5, 0, -1.5, 0] : [0, x < W / 2 + 4 ? 3 : -3, 0, 0]),
+  ));
+  for (const k of ['clash', 'shear', 'turbulence', 'convergence', 'separation']) {
+    assert.ok(d[k] instanceof Float32Array, k);
+    assert.equal(d[k].length, W * H, k);
+    for (let i = 0; i < d[k].length; i++) {
+      assert.ok(d[k][i] >= 0 && d[k][i] <= 1, `${k} range @${i}`);
+    }
+  }
+  let tSum = 0, tMax = 0, above = 0;
+  for (let i = 0; i < d.turbulence.length; i++) {
+    tSum += d.turbulence[i];
+    if (d.turbulence[i] > tMax) tMax = d.turbulence[i];
+    if (d.turbulence[i] > TURB_WOBBLE) above++;
+  }
+  assert.ok(Math.abs(d.stats.meanTurbulence - tSum / (W * H)) < 1e-6);
+  assert.ok(Math.abs(d.stats.maxTurbulence - tMax) < 1e-6);
+  assert.ok(Math.abs(d.stats.turbulentPct - (above / (W * H)) * 100) < 1e-6);
+  assert.ok(d.stats.meanClash >= 0 && d.stats.maxClash <= 1);
+  assert.ok(d.stats.meanSeparation >= 0 && d.stats.maxSeparation <= 1);
+});

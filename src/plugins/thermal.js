@@ -17,20 +17,10 @@
 import { sunPosition } from '../core/sun-ephemeris.js';
 import { computeShadowMask } from '../core/shadow-cast.js';
 import { computeWindField, resolveWeather } from '../core/wind-field.js';
+import { patchCenter } from '../core/terrain.js';
 import { getLandformAnalysis, landformCache } from './landforms.js';
 
 const DEG = Math.PI / 180;
-
-function patchCenter(bounds) {
-  let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
-  for (const [lon, lat] of bounds) {
-    if (lon < w) w = lon;
-    if (lon > e) e = lon;
-    if (lat < s) s = lat;
-    if (lat > n) n = lat;
-  }
-  return { lat: (n + s) / 2, lon: (w + e) / 2 };
-}
 
 // Resolve the sun: an explicit env.sun wins; then precomputed weather.sun;
 // legacy weather.sunAzimuth/sunAltitude are converted; otherwise compute
