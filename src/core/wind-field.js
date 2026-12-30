@@ -44,9 +44,9 @@ const TANGENT_LO = 18;         // deg: tangent projection begins
 const TANGENT_HI = 35;         // deg: tangent projection complete
 const STALL_EPS = 0.02;        // m/s: radial-flow sign epsilon for stats
 
-// Thermal–synoptic coupling: full drive runs at ~ms on a steep slope; light
-// synoptic air (< calmMs) leaves it intact, strong wind (washMs+) to floor.
-export const THERMAL_COUPLING = { ms: 3.2, calmMs: 4.0, washMs: 9.0, floor: 0.25 };
+// Thermal–synoptic coupling: full drive ~ms on steep slope; light synoptic air
+// (< calmMs) intact, storms to floor. ms < light-breeze speed: drift reads downwind.
+export const THERMAL_COUPLING = { ms: 1.6, calmMs: 4.0, washMs: 9.0, floor: 0.25 };
 
 function patchCenter(bounds) {
   let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
