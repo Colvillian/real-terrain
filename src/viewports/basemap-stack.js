@@ -20,6 +20,14 @@ export class BasemapStack {
     this.id = DEFAULT_BASEMAP_ID;
   }
 
+  // Real 3D relief: terrarium raster-dem plus pitched terrain.
+  addTerrain() {
+    this.map.addSource('dem', {
+      type: 'raster-dem', tiles: [DEM_TILES], encoding: 'terrarium', maxzoom: 14,
+    });
+    this.map.setTerrain({ source: 'dem', exaggeration: 1.0 });
+  }
+
   // The sun-synced hillshade layer rides its own DEM source copy ('dem-shade')
   // so MapLibre doesn't warn about one source feeding both terrain and
   // hillshade; initial paint matches the hybrid "light" preset.
@@ -73,6 +81,11 @@ export class BasemapStack {
     for (const sourceId of ALL_SOURCE_IDS) {
       this.map.setLayoutProperty(
         layerId(sourceId), 'visibility', visible.has(sourceId) ? 'visible' : 'none');
+    }
+    // The vector contour layer is not a BASEMAP_SOURCES raster; toggle it too.
+    if (this.map.getLayer('bm-contours')) {
+      this.map.setLayoutProperty(
+        'bm-contours', 'visibility', visible.has('contours') ? 'visible' : 'none');
     }
     const preset = HILLSHADE_PRESETS[def.hillshade];
     if (!this.map.getLayer('hillshade')) return;

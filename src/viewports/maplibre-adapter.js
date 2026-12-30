@@ -1,7 +1,7 @@
 import { ViewportAdapter } from './adapter.js';
 import { FlowCanvas } from './flow-canvas.js';
 import { BasemapStack } from './basemap-stack.js';
-import { DEM_TILES } from './basemaps.js';
+import { ContourLayer } from './contour-layer.js';
 
 // Science overlay layer ids, in canonical z-order slots (above hillshade,
 // below hybrid reference rasters).
@@ -40,8 +40,12 @@ export class MapLibreAdapter extends ViewportAdapter {
     this.map.on('load', () => {
       this._ready = true;
       this._basemaps = new BasemapStack(this.map);
-      this._addDem();
+      this._basemaps.addTerrain();
+      this._basemaps.addHillshadeLayer();
       this._basemaps.addAll();
+      this._contours = new ContourLayer(this.map);
+      this._contours.add();
+      this._contours.update();
       if (this._hillshadeDir != null) this._applyHillshadeDir();
       if (this.patch) this._fit();
       if (this._pendingOverlay) this._drawOverlay(this._pendingOverlay);
@@ -134,20 +138,6 @@ export class MapLibreAdapter extends ViewportAdapter {
     if (!this._ready) return;
     if (this.map.getLayer(id)) this.map.removeLayer(id);
     if (this.map.getSource(id)) this.map.removeSource(id);
-  }
-
-  // Bonus: real 3D relief. raster-dem (Terrarium) + pitched terrain, plus a
-  // hillshade pass so the relief reads against the dark background.
-  _addDem() {
-    if (this.map.getSource('dem')) return;
-    this.map.addSource('dem', {
-      type: 'raster-dem',
-      tiles: [DEM_TILES],
-      encoding: 'terrarium',
-      maxzoom: 14,
-    });
-    this._basemaps.addHillshadeLayer();
-    this.map.setTerrain({ source: 'dem', exaggeration: 1.0 });
   }
 
   // Sun-synced hillshade lighting. MapLibre measures illumination
