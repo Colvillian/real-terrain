@@ -26,10 +26,6 @@ const USGS_TOPO =
   'https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}';
 const USGS_RELIEF =
   'https://basemap.nationalmap.gov/arcgis/rest/services/USGSShadedReliefOnly/MapServer/tile/{z}/{y}/{x}';
-const DEPTH_HILLSHADE_WMS =
-  'https://elevation.nationalmap.gov/arcgis/services/3DEPElevation/ImageServer/WMSServer' +
-  '?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=3DEPElevation:Hillshade%20Multidirectional' +
-  '&STYLES=&FORMAT=image/png32&TRANSPARENT=TRUE&CRS=EPSG:3857&WIDTH=256&HEIGHT=256&BBOX={bbox-epsg-3857}';
 
 // Raster source specs (id -> MapLibre raster source). Attribution strings are
 // surfaced by the map's AttributionControl.
@@ -55,13 +51,15 @@ export const BASEMAP_SOURCES = {
   },
   // minzoom 12: USGSShadedReliefOnly has no tiles below z12 over the Pacific
   // Northwest (verified 404s at z9-11), so deeper tiles only.
+  // The 3DEP multidirectional hillshade WMS that used to ride on top was
+  // dropped: its server-rendered tiles took 8-10 s each, its bbox template
+  // produced near-duplicate URLs that re-requested every tile, and the
+  // renderer crashed once under the load. It also added nothing visually —
+  // white relief on a white background. Depth now comes from the sun-synced
+  // hillshade preset below.
   lidarBase: {
     type: 'raster', tiles: [USGS_RELIEF], tileSize: 256, minzoom: 12, maxzoom: 16,
     attribution: 'USGS The National Map',
-  },
-  lidarHillshade: {
-    type: 'raster', tiles: [DEPTH_HILLSHADE_WMS], tileSize: 256, maxzoom: 16,
-    attribution: 'USGS 3DEP',
   },
 };
 
@@ -88,9 +86,9 @@ export const BASEMAPS = {
   },
   lidar: {
     label: 'LiDAR',
-    base: ['lidarBase', 'lidarHillshade'],
+    base: ['lidarBase'],
     reference: [],
-    hillshade: 'none',
+    hillshade: 'lidar',
   },
   relief: {
     label: 'Relief',
@@ -105,5 +103,8 @@ export const BASEMAPS = {
 export const HILLSHADE_PRESETS = {
   full: { exaggeration: 1.0, shadowAlpha: 0.6, highlightAlpha: 0.7 },
   light: { exaggeration: 0.3, shadowAlpha: 0.3, highlightAlpha: 0.35 },
+  // LiDAR: the shaded-relief raster is near-white, so directional shading
+  // carries the relief; stronger than "light", gentler than "full".
+  lidar: { exaggeration: 0.6, shadowAlpha: 0.5, highlightAlpha: 0.45 },
   none: null,
 };
