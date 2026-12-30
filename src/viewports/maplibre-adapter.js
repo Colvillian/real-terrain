@@ -7,6 +7,10 @@ import { ContourLayer } from './contour-layer.js';
 // below hybrid reference rasters).
 const OVERLAY_IDS = ['shadows', 'thermal', 'landforms'];
 
+// Image sources map coordinates[0..3] to image corners TL, TR, BR, BL; patch
+// bounds are [SW, SE, NE, NW] — rotate or every draped raster mirrors N-S.
+const imageCoords = ([sw, se, ne, nw]) => [nw, ne, se, sw];
+
 // MapLibre GL JS viewport implementation.
 // ALL MapLibre-specific code lives in this file and nowhere else.
 // `maplibregl` is the global exposed by the UMD build loaded in index.html.
@@ -100,7 +104,7 @@ export class MapLibreAdapter extends ViewportAdapter {
     if (src) {
       src.updateImage({ url });
     } else {
-      this.map.addSource(id, { type: 'image', url, coordinates: bounds });
+      this.map.addSource(id, { type: 'image', url, coordinates: imageCoords(bounds) });
       this.map.addLayer({
         id,
         type: 'raster',
@@ -167,11 +171,8 @@ export class MapLibreAdapter extends ViewportAdapter {
   }
 
   // --- Airflow particles ---------------------------------------------------
-  // Drape the FlowCanvas over the 3D DEM as a raster layer above the active
-  // overlay. MapLibre's native canvas source proved unreliable for live
-  // animation (its texture upload stalls against the compositor), so the
-  // frame is pushed through the same image-source updateImage() path the
-  // thermal overlay uses — proven live on this map.
+  // Drape the FlowCanvas over the 3D DEM as a raster above the active overlay,
+  // pushed through the image-source updateImage() path (canvas sources stall).
   setFlowField(field, bounds) {
     this._flow = this._flow ?? new FlowCanvas({
       onFrame: () => this._pushFlow(),
@@ -197,7 +198,7 @@ export class MapLibreAdapter extends ViewportAdapter {
       this.map.addSource('flow', {
         type: 'image',
         url: this._flow.canvas.toDataURL('image/png'),
-        coordinates: bounds,
+        coordinates: imageCoords(bounds),
       });
       this.map.addLayer({
         id: 'flow',
