@@ -16,6 +16,7 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._flow = null;          // FlowCanvas, created on first setFlowField
     this._flowVisible = true;
     this._pendingFlow = null;   // { field, bounds } queued until style load
+    this._hillshadeDir = null;  // sun-synced illumination direction (deg)
     this.map = new maplibregl.Map({
       container,
       style: {
@@ -30,6 +31,7 @@ export class MapLibreAdapter extends ViewportAdapter {
     this.map.on('load', () => {
       this._ready = true;
       this._addDem();
+      if (this._hillshadeDir != null) this._applyHillshadeDir();
       if (this.patch) this._fit();
       if (this._pendingOverlay) this._drawOverlay(this._pendingOverlay);
       if (this._pendingFlow) this._applyFlow(this._pendingFlow);
@@ -121,6 +123,24 @@ export class MapLibreAdapter extends ViewportAdapter {
       },
     });
     this.map.setTerrain({ source: 'dem', exaggeration: 1.0 });
+  }
+
+  // Sun-synced hillshade lighting. MapLibre measures illumination
+  // counterclockwise from north; our sun azimuth is clockwise from north,
+  // so mirror it. Cached until the style is ready, then applied live.
+  setHillshadeIllumination(azimuthDeg) {
+    this._hillshadeDir = (360 - azimuthDeg) % 360;
+    if (this._ready && this.map.getLayer('hillshade')) this._applyHillshadeDir();
+  }
+
+  _applyHillshadeDir() {
+    this.map.setPaintProperty(
+      'hillshade', 'hillshade-illumination-direction', this._hillshadeDir);
+  }
+
+  // Bearing hook for the HUD sun compass (fires on every rotate gesture).
+  onBearingChange(cb) {
+    this.map.on('rotate', () => cb(this.map.getBearing()));
   }
 
   // --- Airflow particles ---------------------------------------------------
