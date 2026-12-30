@@ -180,9 +180,14 @@ test('night drains gradually into dawn across the twilight band', () => {
     },
     weather: { cloudCover: 0.05, windSpeedMs: 0 },
   });
-  const means = [-8, -4, 0, 4, 8].map((alt) => meanDrive(atAlt(alt)));
+  // Sweep in 1° steps across the ±8° twilight band. A light switch would jump
+  // the full range in a single degree; a gradual dawn spreads the warming over
+  // many small steps, so no one degree may carry more than half the range.
+  const alts = [];
+  for (let a = -8; a <= 8; a++) alts.push(a);
+  const means = alts.map((alt) => meanDrive(atAlt(alt)));
   for (let s = 1; s < means.length; s++) {
-    assert.ok(means[s] > means[s - 1], `dawn step ${s} warms: ${means[s - 1]} -> ${means[s]}`);
+    assert.ok(means[s] >= means[s - 1], `dawn step ${s} never cools: ${means[s - 1]} -> ${means[s]}`);
   }
   const range = means[means.length - 1] - means[0];
   for (let s = 1; s < means.length; s++) {

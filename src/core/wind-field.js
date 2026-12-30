@@ -94,8 +94,9 @@ const smoothstep = (k) => k * k * (3 - 2 * k);
 // Daytime drive: sunlit insolation or pooled shaded drainage; fog damps.
 function dayDriveAt(i, sun, shadow, lf, w) {
   const solarFactor = 1 - 0.85 * Math.pow(w.cloudCover, 1.5);
-  // Insolation ramps in over twice the twilight band — lit side fades up.
-  const ramp = smoothstep(clamp01(sun.altitudeDeg / (2 * TWILIGHT_DEG)));
+  // Sun exposure rises quickly off the horizon (power curve) so first-lit facets
+  // read warm instead of staying cold until mid-morning. Noon exposure unchanged.
+  const ramp = Math.pow(clamp01(sun.altitudeDeg / TWILIGHT_DEG), 0.55);
   let drive;
   if (shadow.lit[i] > 0) {
     const raw = shadow.insolation[i] * solarFactor * SUNLIT_GAIN * ramp;
@@ -110,7 +111,9 @@ function dayDriveAt(i, sun, shadow, lf, w) {
   return drive;
 }
 
-// Thermal drive per pixel, in [-1, +1]: night blends into day over ±TWILIGHT_DEG.
+// Thermal drive per pixel, in [-1, +1]. Night drainage blends into the daytime
+// field across the ±TWILIGHT_DEG band — the gradual dawn; the quick exposure ramp
+// lets the sunlit ridge reach full warmth by first light, so the ridge-top window reads.
 function thermalDriveAt(i, sun, shadow, lf, w) {
   const night = NIGHT_KAT * (1 - 0.70 * w.cloudCover) * katPool(lf.rsp[i]);
   const alt = sun.altitudeDeg;
