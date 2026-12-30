@@ -2,6 +2,7 @@
 // MapLibre, no window. Plugins are (patch, env) => { id, overlayRGBA?, particles? }.
 
 import { landformsPlugin } from './landforms.js';
+import { flowZonesPlugin } from './flow-zones.js';
 
 const plugins = new Map();
 
@@ -29,3 +30,5 @@ export function run(id, patch, env) {
 
 // Built-in landform overlay (Milestone 3).
 register({ id: 'landforms', run: landformsPlugin });
+// Turbulence & split-zone overlay (Milestone 6): consumes the shared wind solve.
+register({ id: 'flow-zones', run: flowZonesPlugin });

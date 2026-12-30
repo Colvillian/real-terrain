@@ -8,6 +8,8 @@ import { makeFieldSolver } from './app-field.js';
 import { register, run } from './plugins/registry.js';
 import { shadowsPlugin } from './plugins/shadows.js';
 import { thermalPlugin } from './plugins/thermal.js';
+import { flowZonesPlugin } from './plugins/flow-zones.js';
+import { computeFlowDiagnostics } from './core/flow-diagnostics.js';
 import { loadDem } from './data/dem-loader.js';
 import { boundsToCorners } from './data/terrarium.js';
 import { SunCompass } from './hud/sun-compass.js';
@@ -54,10 +56,12 @@ viewport.setTerrainPatch(patch);
 
 register({ id: 'shadows', run: shadowsPlugin });
 register({ id: 'thermal', run: thermalPlugin });
+register({ id: 'flow-zones', run: flowZonesPlugin });
 
 // --- Layer state: Shadows/Heat are mutually exclusive ground-wash modes;
-// Flow is an independent visibility toggle. Defaults: Shadows On, Heat Off.
-const layers = { shadows: true, heat: false, flow: true };
+// Flow and Zones are independent visibility toggles. Zones shares the opacity
+// slider with the washes. Defaults: Shadows On, Heat Off, Zones Off.
+const layers = { shadows: true, heat: false, flow: true, zones: false };
 const activeWash = () => (layers.shadows ? 'shadows' : layers.heat ? 'thermal' : null);
 
 // --- Weather state (SI internally; HUD converts) -----------------------------
@@ -78,6 +82,7 @@ const hud = {
   heat: document.getElementById('hud-heat'),
   heatLegend: document.getElementById('hud-heat-legend'),
   flow: document.getElementById('hud-flow'),
+  zones: document.getElementById('hud-zones'),
   opacityRow: document.getElementById('hud-opacity-row'),
   opacity: document.getElementById('hud-opacity'),
   opacityLabel: document.getElementById('hud-opacity-label'),
@@ -132,6 +137,12 @@ function render() {
   const date = buildDate();
   const t0 = performance.now();
   const { sun, shadow } = sunAndShadow(date);
+  // One wind-field solve drives the particle ribbons, the zone diagnostics,
+  // and the particle wobble — never solved twice per frame.
+  const field = flowField(date, { sun, shadow, weather });
+  const diag = computeFlowDiagnostics(field);
+  field.turbulence = diag.turbulence; // wobble map read by the particle loop
+
   // Ground wash: Shadows and Heat are mutually exclusive — exactly one raster
   // layer lives at a time, swapped within the same frame (no blank flicker).
   if (layers.shadows) {
@@ -146,10 +157,16 @@ function render() {
   }
   const wash = activeWash();
   if (wash) viewport.setOverlayLayerOpacity(wash, Number(hud.opacity.value) / 100);
+  // Turbulence & split zones: independent overlay riding the same solve.
+  if (layers.zones) {
+    viewport.setOverlayTexture('flow-zones', patch.bounds,
+      run('flow-zones', patch, { vectorField: field, diagnostics: diag }).overlayRGBA);
+    viewport.setOverlayLayerOpacity('flow-zones', Number(hud.opacity.value) / 100);
+  } else {
+    viewport.removeOverlay('flow-zones');
+  }
   const ms = performance.now() - t0;
 
-  // One wind-field solve drives the particle ribbons.
-  const field = flowField(date, { sun, shadow, weather });
   viewport.setFlowField(field, patch.bounds);
 
   const label = fmtSlot(Number(hud.time.value));
@@ -201,9 +218,13 @@ wireWeather(hud, weather, { patch, getDate: buildDate, schedule });
 wireWashControls(hud, layers, {
   onWash: render,
   onFlow: (on) => viewport.setFlowVisible(on),
+  onZones: render,
   onOpacity: () => {
     const wash = activeWash();
     if (wash) viewport.setOverlayLayerOpacity(wash, Number(hud.opacity.value) / 100);
+    if (layers.zones) {
+      viewport.setOverlayLayerOpacity('flow-zones', Number(hud.opacity.value) / 100);
+    }
   },
 });
 

@@ -19,8 +19,9 @@
 
 import {
   createParticlePool, stepParticles, readTrail, speedAlpha, SPEED_FLOOR, TRAIL,
+  sampleBilinear,
 } from '../core/particle-advect.js';
-import { ribbonRgb, brighten, rgba } from './flow-ribbons.js';
+import { ribbonRgb, brighten, turbTint, rgba } from './flow-ribbons.js';
 
 const PARTICLES = 550;        // baseline active count at 1.0× density
 const POOL_CAP = PARTICLES * 2; // pool allocated once at the 2.0× ceiling
@@ -178,8 +179,14 @@ export class FlowCanvas {
     // the colour toward white-hot at speed.
     const a = speedAlpha(pool.speed[i]);
     const rgbBase = ribbonRgb(pool.thermal[i]);
-    const rgb = a >= 1 ? rgbBase
+    let rgb = a >= 1 ? rgbBase
       : brighten(rgbBase, ((a - SPEED_FLOOR) / (1 - SPEED_FLOOR)) * 0.3);
+    // Turbulent wobblers pop in electric magenta-violet; steady air unchanged.
+    const turb = this.field.turbulence
+      ? sampleBilinear(this.field.turbulence, this.field.width, this.field.height,
+          pool.x[i] * (this.field.width - 1), pool.y[i] * (this.field.height - 1))
+      : 0;
+    rgb = turbTint(rgb, turb);
     const headA = HEAD_A * a;
     if (count === 1) {
       // Freshly respawned: just the round head dot, no streak.

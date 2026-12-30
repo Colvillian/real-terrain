@@ -79,7 +79,7 @@ export function createParticlePool(count, seed = 1) {
 }
 
 // Bilinear sample of a width×height Float32Array at pixel coords (clamped).
-function sampleBilinear(grid, width, height, px, py) {
+export function sampleBilinear(grid, width, height, px, py) {
   const cx = px < 0 ? 0 : px > width - 1 ? width - 1 : px;
   const cy = py < 0 ? 0 : py > height - 1 ? height - 1 : py;
   const x0 = Math.floor(cx), y0 = Math.floor(cy);
@@ -105,9 +105,21 @@ export function speedAlpha(speedMs) {
   return SPEED_FLOOR + (1 - SPEED_FLOOR) * c * c * (3 - 2 * c);
 }
 
+// Turbulent wobble: particles in flow with turbulence above this level pick
+// up a subtle perpendicular oscillation. The phase is deterministic per
+// particle index (golden-angle spread) and the displacement is a sinusoid in
+// accumulated field time, so the wobble has zero net drift and vanishes
+// entirely below the threshold.
+export const WOBBLE_THRESHOLD = 0.35;
+const WOBBLE_RAMP = 0.4;         // turbulence span from threshold to full amp
+const GOLDEN_ANGLE = 2.39996323; // rad: deterministic per-particle phase spread
+
 // Advance the pool by dtSec over `field` (a computeWindField() result).
 // opts: { speedScale = 2, stallSpeed = 0.05, maxAgeSec = 8, trailEvery = 6,
-//         activeCount = pool.count }.
+//         activeCount = pool.count, wobbleMax = 0.30, wobbleFreq = 6.5 }.
+// When field.turbulence (a 0..1 map) is present, particles above the wobble
+// threshold get a deterministic perpendicular oscillation — zero net drift,
+// zero effect below the threshold.
 // trailEvery is the history cadence: a trail point is recorded every that
 // many steps, so a full tail spans (TRAIL-1)·trailEvery steps of advected
 // path and bends around terrain turns instead of reading as a rigid stick.
@@ -117,9 +129,12 @@ export function speedAlpha(speedMs) {
 // a slider drag never stretches a stale streak across the map.
 export function stepParticles(pool, field, dtSec, opts = {}) {
   const { speedScale = 2, stallSpeed = 0.05, maxAgeSec = 8, trailEvery = 6 } = opts;
-  const { width, height, metersPerPixel: mpp, vx, vy, thermalDrive } = field;
+  const { width, height, metersPerPixel: mpp, vx, vy, thermalDrive, turbulence } = field;
   const invX = 1 / ((width - 1) * mpp);   // (m/s)·s -> normalized x
   const invY = 1 / ((height - 1) * mpp);  // (m/s)·s -> normalized y
+  const wobbleMax = opts.wobbleMax ?? 0.30;
+  const wobbleFreq = opts.wobbleFreq ?? 6.5;
+  pool._time = (pool._time || 0) + dtSec;
 
   const active = opts.activeCount == null
     ? pool.count
@@ -146,8 +161,23 @@ export function stepParticles(pool, field, dtSec, opts = {}) {
 
     pool.prevX[i] = pool.x[i];
     pool.prevY[i] = pool.y[i];
-    pool.x[i] += fvx * dtSec * speedScale * invX;
-    pool.y[i] += fvy * dtSec * speedScale * invY;
+    // Turbulent wobble: perpendicular sinusoid, deterministic phase per
+    // particle, zero net drift, fully off below the threshold.
+    let wx = 0, wy = 0;
+    if (turbulence) {
+      const turb = sampleBilinear(turbulence, width, height, px, py);
+      if (turb > WOBBLE_THRESHOLD) {
+        const sp = Math.hypot(fvx, fvy);
+        if (sp > 1e-9) {
+          const amp = wobbleMax * Math.min(1, (turb - WOBBLE_THRESHOLD) / WOBBLE_RAMP);
+          const osc = Math.sin(wobbleFreq * pool._time + i * GOLDEN_ANGLE);
+          wx = (-fvy / sp) * amp * osc;
+          wy = (fvx / sp) * amp * osc;
+        }
+      }
+    }
+    pool.x[i] += (fvx + wx) * dtSec * speedScale * invX;
+    pool.y[i] += (fvy + wy) * dtSec * speedScale * invY;
     pool.age[i] += dtSec;
     pool.speed[i] = Math.hypot(fvx, fvy);
     pool.thermal[i] = sampleBilinear(thermalDrive, width, height, px, py);

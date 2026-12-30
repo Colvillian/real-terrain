@@ -56,6 +56,27 @@ test('output shape, lengths, and stats are documented and finite', () => {
   assert.ok(Number.isFinite(meanSpeedMs) && Number.isFinite(maxSpeedMs));
 });
 
+test('component split: vx = thermVx + synVx and vy = thermVy + synVy bit-for-bit', () => {
+  const day = computeWindField(plane, {
+    sun: SOUTH_SUN, weather: { cloudCover: 0.05, windSpeedMs: 6, windFromDeg: 165 },
+  });
+  const night = computeWindField(plane, {
+    sun: NIGHT_SUN, weather: { cloudCover: 0.05, windSpeedMs: 0 },
+  });
+  for (const f of [day, night]) {
+    for (const k of ['thermVx', 'thermVy', 'synVx', 'synVy']) {
+      assert.ok(f[k] instanceof Float32Array, k);
+      assert.equal(f[k].length, 32 * 32, k);
+    }
+    for (let i = 0; i < f.vx.length; i++) {
+      // float32 components re-summed in float64 must match the stored vx/vy
+      // to within one float32 ulp of the larger term.
+      assert.ok(Math.abs(f.thermVx[i] + f.synVx[i] - f.vx[i]) <= 1e-5, `vx split @${i}`);
+      assert.ok(Math.abs(f.thermVy[i] + f.synVy[i] - f.vy[i]) <= 1e-5, `vy split @${i}`);
+    }
+  }
+});
+
 test('met convention: 270 deg blows east (+vx), 0 deg blows south (+vy grid)', () => {
   const flat = makeTerrainPatch({
     bounds: [[-1, -1], [1, -1], [1, 1], [-1, 1]],

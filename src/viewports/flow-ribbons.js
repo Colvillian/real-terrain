@@ -4,6 +4,8 @@
 // flow-canvas.js so the renderer stays small and the colour vocabulary lives
 // in one place.
 
+import { WOBBLE_THRESHOLD } from '../core/particle-advect.js';
+
 const CYAN = [56, 189, 248];    // #38bdf8 katabatic
 const SILVER = [203, 213, 225]; // #cbd5e1 neutral
 const AMBER = [251, 191, 36];   // #fbbf24 anabatic
@@ -27,6 +29,23 @@ export function brighten(rgb, k) {
     Math.round(rgb[0] + (255 - rgb[0]) * k),
     Math.round(rgb[1] + (255 - rgb[1]) * k),
     Math.round(rgb[2] + (255 - rgb[2]) * k),
+  ];
+}
+
+const ELECTRIC = [236, 72, 224];   // electric magenta-violet for turbulent air
+const TURB_TINT_HI = 0.8;          // turbulence where the tint fully saturates
+
+// Turbulent tint: wobbling particles (turb above the wobble threshold) blend
+// toward electric magenta-violet, ramping WOBBLE_THRESHOLD -> TURB_TINT_HI so
+// steady particles come back untouched and turbulent ones pop immediately.
+export function turbTint(rgb, turb) {
+  const t = (turb - WOBBLE_THRESHOLD) / (TURB_TINT_HI - WOBBLE_THRESHOLD);
+  if (t <= 0) return rgb;
+  const c = t > 1 ? 1 : t;
+  return [
+    Math.round(rgb[0] + (ELECTRIC[0] - rgb[0]) * c),
+    Math.round(rgb[1] + (ELECTRIC[1] - rgb[1]) * c),
+    Math.round(rgb[2] + (ELECTRIC[2] - rgb[2]) * c),
   ];
 }
 

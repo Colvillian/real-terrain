@@ -36,6 +36,18 @@ export function slopeAspectAt(patch, x, y) {
   return { slope, aspect };
 }
 
+// Geographic center of a bounds corner array ([SW, SE, NE, NW] lon/lat pairs).
+export function patchCenter(bounds) {
+  let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
+  for (const [lon, lat] of bounds) {
+    if (lon < w) w = lon;
+    if (lon > e) e = lon;
+    if (lat < s) s = lat;
+    if (lat > n) n = lat;
+  }
+  return { lat: (n + s) / 2, lon: (w + e) / 2 };
+}
+
 // Deterministic procedural heightfield for demos/tests (pure math).
 export function synthElevation(width, height, seed = 1) {
   const out = new Float32Array(width * height);

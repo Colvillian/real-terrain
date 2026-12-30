@@ -5,7 +5,7 @@ import { ContourLayer } from './contour-layer.js';
 
 // Science overlay layer ids, in canonical z-order slots (above hillshade,
 // below hybrid reference rasters).
-const OVERLAY_IDS = ['shadows', 'thermal', 'landforms'];
+const OVERLAY_IDS = ['shadows', 'thermal', 'flow-zones', 'landforms'];
 
 // Image sources map coordinates[0..3] to image corners TL, TR, BR, BL; patch
 // bounds are [SW, SE, NE, NW] — rotate or every draped raster mirrors N-S.
