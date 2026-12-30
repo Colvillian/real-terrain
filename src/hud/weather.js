@@ -33,13 +33,19 @@ export function wireWeather(hud, weather, { patch, getDate, schedule }) {
 
   async function fetchLive() {
     hud.wxBadge.textContent = 'loading…';
-    const w = await fetchWeatherForPatch(patch, getDate());
-    for (const k of ['windSpeedMs', 'windFromDeg', 'cloudCover', 'precipMmHr', 'tempC', 'dewpointC']) {
-      weather[k] = w[k];
+    try {
+      const w = await fetchWeatherForPatch(patch, getDate());
+      for (const k of ['windSpeedMs', 'windFromDeg', 'cloudCover', 'precipMmHr', 'tempC', 'dewpointC']) {
+        weather[k] = w[k];
+      }
+      weather.source = w.source;
+      sync();
+      schedule();
+    } catch (err) {
+      // Keep the last known state; sync() restores the badge from source.
+      console.warn('Live weather fetch failed, keeping current state:', err);
+      sync();
     }
-    weather.source = w.source;
-    sync();
-    schedule();
   }
 
   for (const el of [hud.wind, hud.windFrom, hud.clouds, hud.rain]) {
