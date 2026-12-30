@@ -57,9 +57,8 @@ viewport.setTerrainPatch(patch);
 register({ id: 'shadows', run: shadowsPlugin });
 register({ id: 'thermal', run: thermalPlugin });
 
-// --- Layer state: Shadows and Heat are mutually exclusive ground-wash modes;
-// Flow is a pure viewport visibility toggle and stays independent. Startup
-// defaults: Shadows On, Heat Off, Flow On.
+// --- Layer state: Shadows/Heat are mutually exclusive ground-wash modes;
+// Flow is an independent visibility toggle. Defaults: Shadows On, Heat Off.
 const layers = { shadows: true, heat: false, flow: true };
 const activeWash = () => (layers.shadows ? 'shadows' : layers.heat ? 'thermal' : null);
 
