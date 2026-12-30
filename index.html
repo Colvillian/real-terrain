@@ -119,8 +119,8 @@
     </div>
     <div class="row">
       <label for="hud-time">Time</label>
-      <input id="hud-time" type="range" min="0" max="95" step="1" value="34" />
-      <span class="time-label" id="hud-time-label">08:30</span>
+      <input id="hud-time" type="range" min="0" max="95" step="1" value="32" />
+      <span class="time-label" id="hud-time-label">08:00</span>
       <button id="hud-play" class="pill" type="button" title="Play through the day" aria-pressed="false">▶</button>
     </div>
     <div class="row">
@@ -132,23 +132,23 @@
     <div class="row">
       <label>Basemap</label>
       <div class="seg compact" id="hud-basemaps">
-        <button type="button" data-basemap="hybrid" class="on">Hybrid</button>
+        <button type="button" data-basemap="hybrid">Hybrid</button>
         <button type="button" data-basemap="satellite">Sat</button>
-        <button type="button" data-basemap="topo">Topo</button>
+        <button type="button" data-basemap="topo" class="on">Topo</button>
         <button type="button" data-basemap="lidar">LiDAR</button>
         <button type="button" data-basemap="relief">Relief</button>
       </div>
     </div>
     <div class="row" id="hud-opacity-row">
       <label for="hud-opacity" title="Shadow overlay opacity">Opacity</label>
-      <input id="hud-opacity" type="range" min="0" max="100" step="1" value="55" />
-      <span class="time-label" id="hud-opacity-label">55%</span>
+      <input id="hud-opacity" type="range" min="0" max="100" step="1" value="56" />
+      <span class="time-label" id="hud-opacity-label">56%</span>
     </div>
     <div class="row">
-      <button id="hud-wx-toggle" class="disclosure" type="button" aria-expanded="false">▸ Weather &amp; Wind</button>
+      <button id="hud-wx-toggle" class="disclosure" type="button" aria-expanded="true">▾ Weather &amp; Wind</button>
       <span id="hud-wx-badge" class="badge">default</span>
     </div>
-    <div id="hud-wx" hidden>
+    <div id="hud-wx">
       <div class="row">
         <label>Presets</label>
         <div class="seg" id="hud-wx-presets">
@@ -162,18 +162,18 @@
       </div>
       <div class="row">
         <label for="hud-wind">Wind</label>
-        <input id="hud-wind" type="range" min="0" max="60" step="1" value="7" />
-        <span class="time-label" id="hud-wind-label">7 mph</span>
+        <input id="hud-wind" type="range" min="0" max="60" step="1" value="0" />
+        <span class="time-label" id="hud-wind-label">0 mph</span>
       </div>
       <div class="row">
         <label for="hud-windfrom">From</label>
-        <input id="hud-windfrom" type="range" min="0" max="355" step="5" value="270" />
-        <span class="time-label" id="hud-windfrom-label">270° W</span>
+        <input id="hud-windfrom" type="range" min="0" max="355" step="5" value="165" />
+        <span class="time-label" id="hud-windfrom-label">165° S</span>
       </div>
       <div class="row">
         <label for="hud-clouds">Clouds</label>
-        <input id="hud-clouds" type="range" min="0" max="100" step="5" value="15" />
-        <span class="time-label" id="hud-clouds-label">15%</span>
+        <input id="hud-clouds" type="range" min="0" max="100" step="5" value="0" />
+        <span class="time-label" id="hud-clouds-label">0%</span>
       </div>
       <div class="row">
         <label for="hud-rain">Rain</label>
@@ -202,7 +202,7 @@
       <div class="sun-meta">Sun from <b id="hud-sun-az">—</b><br /><b id="hud-sun-el">—</b></div>
     </div>
     <div id="hud-readout">
-      <b id="hud-local-time">08:30</b>
+      <b id="hud-local-time">08:00</b>
       Az <b id="hud-az">—</b>°
       El <b id="hud-el">—</b>°
       <b id="hud-ms">—</b> ms
