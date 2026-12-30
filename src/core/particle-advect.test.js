@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createParticlePool, stepParticles } from './particle-advect.js';
+import { createParticlePool, stepParticles, readTrail, TRAIL } from './particle-advect.js';
 
 function makeField(w, h, mpp, vx, vy = 0, drive = 0) {
   const n = w * h;
@@ -95,4 +95,47 @@ test('advection is deterministic for a given seed', () => {
   assert.deepEqual(a.y, b.y);
   assert.deepEqual(a.age, b.age);
   assert.deepEqual(a.thermal, b.thermal);
+});
+
+test('trail history advances and caps at TRAIL', () => {
+  const field = makeField(64, 64, 10, 1); // gentle east wind, never respawns
+  const pool = createParticlePool(4, 11);
+  assert.equal(pool.trail, TRAIL);
+  for (let s = 0; s < TRAIL + 3; s++) {
+    stepParticles(pool, field, 1 / 60, { speedScale: 1 });
+  }
+  for (let i = 0; i < 4; i++) assert.equal(pool.trailCount[i], TRAIL);
+  const out = new Float32Array(TRAIL * 2);
+  const n = readTrail(pool, 0, out);
+  assert.equal(n, TRAIL);
+  // Newest trail point is the live position.
+  assert.ok(Math.abs(out[(n - 1) * 2] - pool.x[0]) < 1e-6);
+  assert.ok(Math.abs(out[(n - 1) * 2 + 1] - pool.y[0]) < 1e-6);
+});
+
+test('trail wraps cleanly, keeping only the most recent TRAIL points', () => {
+  const field = makeField(64, 64, 10, 2); // steady east wind
+  const pool = createParticlePool(1, 5);
+  // Step well past the ring depth so the oldest (spawn) points are overwritten.
+  for (let s = 0; s < TRAIL * 2; s++) stepParticles(pool, field, 1 / 60, { speedScale: 1 });
+  const out = new Float32Array(TRAIL * 2);
+  const n = readTrail(pool, 0, out);
+  assert.equal(n, TRAIL);
+  // East wind: x strictly increases oldest->newest — no gaps, no stale points.
+  for (let k = 1; k < n; k++) {
+    assert.ok(out[k * 2] > out[(k - 1) * 2], `x increases at ${k}`);
+  }
+  assert.ok(Math.abs(out[(n - 1) * 2] - pool.x[0]) < 1e-6);
+});
+
+test('trail resets to a single point on respawn', () => {
+  const field = makeField(11, 11, 1, 1000); // fast gust: particles leave bounds
+  const pool = createParticlePool(6, 3);
+  stepParticles(pool, field, 1, { speedScale: 1 });
+  for (let i = 0; i < 6; i++) {
+    assert.equal(pool.trailCount[i], 1, 'trail cleared on respawn');
+    const slot = i * pool.trail + pool._head;
+    assert.ok(Math.abs(pool.trailX[slot] - pool.x[i]) < 1e-6);
+    assert.ok(Math.abs(pool.trailY[slot] - pool.y[i]) < 1e-6);
+  }
 });
