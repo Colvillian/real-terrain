@@ -23,30 +23,31 @@ import { boxMean } from './grid-filters.js';
 export const POOL = {
   erodeMs: 4.0,      // m/s of synoptic wind that fully erodes the pool
   rebuildMs: 1.2,    // m/s of calm that fully rebuilds it
-  eqFloor: 0.35,     // equilibrium depth under sustained wind shear
   supplyRadiusM: 150, // metres: radius of the enclosure smoothing
-  supplyGain: 30,    // metres of enclosure -> full supply depth
+  supplyGain: 28,    // metres of enclosure -> full supply depth
 };
 
 // How strongly a pooled bottom holds the synoptic wind down (0..1 damping).
 export const POOL_HOLD = 0.55;
 
-let poolCache = { key: '', pool: null };
+let poolCache = { key: '', pool: null, supply: null };
 
 export function resetColdPool() {
-  poolCache = { key: '', pool: null };
+  poolCache = { key: '', pool: null, supply: null };
 }
 
 // Enclosure of each pixel: how far below the smoothed surroundings it sits,
-// 0..1. The valley floor is the most enclosed spot (zero local gradient but
-// deep); ridges and open slopes barely hold the pool.
+// normalized by supplyGain metres — a 2 m dip stays shallow (2/28 ≈ 0.07),
+// deep draws approach 1.0 smoothly, no hard binary clipping. The valley
+// floor is the most enclosed spot; ridges and open slopes hold nothing.
 function enclosure(elevation, width, height, mpp) {
   const n = width * height;
   const r = Math.max(1, Math.round(POOL.supplyRadiusM / mpp));
   const relief = boxMean(elevation, width, height, r);
   const out = new Float32Array(n);
   for (let i = 0; i < n; i++) {
-    out[i] = Math.min(1, Math.max(0, (relief[i] - elevation[i]) * POOL.supplyGain / 30));
+    const enc = (relief[i] - elevation[i]) / POOL.supplyGain;
+    out[i] = enc < 0 ? 0 : enc > 1 ? 1 : enc;
   }
   return out;
 }
@@ -59,15 +60,17 @@ export function stepColdPool(elevation, width, height, mpp, drive, windMs, dtSec
   // Key on geometry plus an elevation fingerprint: two different patches of
   // the same size must not share a pool.
   const key = `${width}x${height}@${mpp.toFixed(3)}@${elevation[0]},${elevation[n >> 1]},${elevation[n - 1]}`;
-  const supply = enclosure(elevation, width, height, mpp);
   if (poolCache.key !== key || !poolCache.pool) {
-    // First sight: night, clear air has already pooled — seed each pixel at
-    // its enclosure depth; open ground and sunlit pixels start empty.
+    // First sight: compute the enclosure supply once and cache it with the
+    // pool — the steady field never re-runs the boxMean per frame. Night,
+    // clear air has already pooled: seed each pixel at its enclosure depth;
+    // open ground and sunlit pixels start empty.
+    const supply = enclosure(elevation, width, height, mpp);
     const pool = new Float32Array(n);
     for (let i = 0; i < n; i++) pool[i] = drive[i] < 0 ? supply[i] : 0;
-    poolCache = { key, pool };
+    poolCache = { key, pool, supply };
   }
-  const pool = poolCache.pool;
+  const { pool, supply } = poolCache;
   if (!(dtSec > 0)) return pool;
 
   const erodeRate = Math.min(1, windMs / POOL.erodeMs);
@@ -79,12 +82,18 @@ export function stepColdPool(elevation, width, height, mpp, drive, windMs, dtSec
       pool[i] = 0;
       continue;
     }
-    // Draining pixel: wind shear erodes toward equilibrium; calm rebuilds
-    // toward the enclosure depth (the surrounding slopes feed the pool).
-    const eq = POOL.eqFloor + (1 - POOL.eqFloor) * (1 - Math.min(1, -d));
-    if (erodeRate > 0) {
+    // Draining pixel: wind shear erodes toward a local equilibrium bounded
+    // by the supply — stronger radiative cooling (larger -d) raises the
+    // equilibrium, so a clear night resists shear better than an overcast
+    // one. Supply 0 (ridges, open slopes) means equilibrium 0: shear can
+    // only reduce an existing pool, never invent one on a crest.
+    const stability = Math.min(1, -d);
+    const eq = supply[i] * (0.15 + 0.35 * stability);
+    if (erodeRate > 0 && pool[i] > eq) {
       pool[i] += (eq - pool[i]) * Math.min(1, erodeRate * dtSec);
     }
+    // Calm rebuilds toward the enclosure depth (the surrounding slopes feed
+    // the pool).
     if (rebuildRate > 0) {
       pool[i] += (supply[i] - pool[i]) * Math.min(1, rebuildRate * dtSec * 2);
     }
