@@ -22,9 +22,20 @@ export class ViewportAdapter {
   // eslint-disable-next-line no-unused-vars
   setOverlayTexture(id, bounds, rgba) { throw new Error('not implemented'); }
 
-  // Set the composited opacity (0..1) of overlay `id`.
+  // Set the composited opacity (0..1) of overlay layer `id` specifically.
   // eslint-disable-next-line no-unused-vars
-  setOverlayOpacity(id, opacity) { throw new Error('not implemented'); }
+  setOverlayLayerOpacity(id, opacity) { throw new Error('not implemented'); }
+
+  // Set the global science-overlay opacity (0..1). Applied to every overlay
+  // layer now and to layers created later; never recomputes physics.
+  // eslint-disable-next-line no-unused-vars
+  setOverlayOpacity(opacity) { throw new Error('not implemented'); }
+
+  // Switch the active basemap by id (see basemaps.js). Toggles layer
+  // visibility only — the map style, 3D terrain and flow layer are never
+  // rebuilt, so nothing flickers or stalls.
+  // eslint-disable-next-line no-unused-vars
+  setBasemap(id) { throw new Error('not implemented'); }
 
   // Remove overlay `id` (layer + source) if present.
   // eslint-disable-next-line no-unused-vars

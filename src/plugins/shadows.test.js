@@ -37,14 +37,23 @@ test('night: every pixel is the cool indigo shadow wash', () => {
   assert.ok(out.meta.sun.altitudeDeg < 0);
 });
 
-test('daytime: lit pixels carry at most the warm tint alpha', () => {
+test('daytime: lit pixels are fully transparent, shaded carry the wash', () => {
   // 2026-12-21T19:53Z is local solar noon at the solstice.
   const out = shadowsPlugin(patch, { date: new Date('2026-12-21T19:53:00Z') });
-  let warm = 0;
-  for (let i = 3; i < out.overlayRGBA.length; i += 4) {
-    const a = out.overlayRGBA[i];
-    assert.ok(a === 118 || (a >= 0 && a <= 46), `alpha ${a}`);
-    if (a !== 118 && a > 0) warm++;
+  let lit = 0, shaded = 0;
+  for (let i = 0; i < out.overlayRGBA.length; i += 4) {
+    const a = out.overlayRGBA[i + 3];
+    if (a === 0) {
+      // A lit pixel must be pure transparent black (rgba(0,0,0,0)).
+      assert.equal(out.overlayRGBA[i], 0);
+      assert.equal(out.overlayRGBA[i + 1], 0);
+      assert.equal(out.overlayRGBA[i + 2], 0);
+      lit++;
+    } else {
+      assert.equal(a, 118, `shadow alpha ${a}`);
+      shaded++;
+    }
   }
-  assert.ok(warm > 0, 'expected some warm-tinted lit pixels');
+  assert.ok(lit > 0, 'expected some fully transparent lit pixels');
+  assert.ok(shaded > 0, 'expected some shadowed pixels');
 });
