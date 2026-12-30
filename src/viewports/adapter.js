@@ -7,10 +7,6 @@
 // A viewport adapter owns the map and composites plugin overlays onto it.
 
 export class ViewportAdapter {
-  // Construct and attach the map to `container` (a DOM element).
-  // eslint-disable-next-line no-unused-vars
-  constructor(container, options) { throw new Error('not implemented'); }
-
   // Place a TerrainPatch: defines the geographic region the overlays cover.
   // eslint-disable-next-line no-unused-vars
   setTerrainPatch(patch) { throw new Error('not implemented'); }

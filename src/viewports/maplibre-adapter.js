@@ -8,6 +8,8 @@ export class MapLibreAdapter extends ViewportAdapter {
   constructor(container, options = {}) {
     super();
     this.patch = null;
+    this._pendingOverlay = null;
+    this._ready = false;
     this.map = new maplibregl.Map({
       container,
       style: {
@@ -18,15 +20,30 @@ export class MapLibreAdapter extends ViewportAdapter {
       ...options,
     });
     this.map.addControl(new maplibregl.NavigationControl(), 'top-right');
+    // Style loads async; queue patch/overlay until it is ready.
+    this.map.on('load', () => {
+      this._ready = true;
+      if (this.patch) this._fit();
+      if (this._pendingOverlay) this._drawOverlay(this._pendingOverlay);
+    });
   }
 
   setTerrainPatch(patch) {
     this.patch = patch;
-    const [ll, lr, ur, ul] = patch.bounds;
-    this.map.fitBounds([ll, lr, ur, ul], { padding: 24, duration: 0 });
+    if (this._ready) this._fit();
+  }
+
+  _fit() {
+    const [ll, , ur] = this.patch.bounds; // lower-left, upper-right
+    this.map.fitBounds([ll, ur], { padding: 24, duration: 0 });
   }
 
   setOverlay({ id, overlayRGBA }) {
+    this._pendingOverlay = { id, overlayRGBA };
+    if (this._ready) this._drawOverlay(this._pendingOverlay);
+  }
+
+  _drawOverlay({ id, overlayRGBA }) {
     if (!this.patch) return;
     const { width, height } = this.patch;
     const canvas = document.createElement('canvas');
@@ -34,14 +51,13 @@ export class MapLibreAdapter extends ViewportAdapter {
     canvas.height = height;
     canvas.getContext('2d').putImageData(new ImageData(overlayRGBA, width, height), 0, 0);
     const url = canvas.toDataURL('image/png');
-    const coords = this.patch.bounds; // [ll, lr, ur, ul] as [lng, lat]
 
     const src = this.map.getSource(id);
     if (src) {
       src.updateImage({ url });
       return;
     }
-    this.map.addSource(id, { type: 'image', url, coords });
+    this.map.addSource(id, { type: 'image', url, coordinates: this.patch.bounds });
     this.map.addLayer({
       id,
       type: 'raster',
