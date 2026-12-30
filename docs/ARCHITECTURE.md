@@ -16,6 +16,7 @@ src/
     adapter.js            the viewport contract
     maplibre-adapter.js   MapLibre GL JS implementation
 docs/          this document and design notes
+  night-flow-rules.md   the night-wind physics contract + tuned constants
 ```
 
 ## Strict architectural boundaries
@@ -62,11 +63,12 @@ Run it before pushing.
 - Small, atomic commits.
 
 ## Branch state
-- `main` — Milestone 5 merged at `136e084`: live basemap stack
-  (Hybrid/Sat/Topo/LiDAR/Relief + overlay-opacity slider), client-side vector
-  contours off-thread via `src/viewports/contour-worker.js`, shadow-only wash,
-  and curved tadpole wind trails. Followed by `7997da7` (HUD opens on panel
-  defaults). All former milestone branches are merged; nothing is pending.
-- `feat/sun-aspect-compass` — unmerged, cut from `main` @ `7997da7`: floating
-  bearing-synced sun-aspect compass (`src/hud/sun-compass.js` + pure
-  `src/hud/compass-aspect.js`), replacing the in-panel sun dial.
+- `main` — at `1a7eb17`, Milestone 5.5 merged (thermal heat overlay, flow
+  density & speed scaling, shorter tails).
+- `fix/night-drainage-owns-the-canyon` — unmerged, cut from `main` @
+  `1a7eb17`, four commits: `958bbec` (drainage owns the canyon), `d98590e`
+  (barrier swirl), `11259cf` (drainage slope floor at light wind), `aec360a`
+  (stateful cold pool). The night-wind physics contract lives in
+  `docs/night-flow-rules.md`.
+- Older feature branches (`feat/sun-aspect-compass`, `feat/landforms`, etc.)
+  remain unmerged; their work is superseded by what is now on `main`.
