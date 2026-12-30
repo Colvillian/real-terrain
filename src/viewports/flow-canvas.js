@@ -25,7 +25,9 @@ import { ribbonRgb, brighten, rgba } from './flow-ribbons.js';
 const PARTICLES = 550;        // baseline active count at 1.0× density
 const POOL_CAP = PARTICLES * 2; // pool allocated once at the 2.0× ceiling
 const SEED = 20261015;
-const SPEED_SCALE = 320;      // visual multiplier over physical m/s
+const SPEED_SCALE = 180;      // visual multiplier over physical m/s: a 6 mph
+                              // breeze drifts the ~7 km patch in ~15 s while a
+                              // 20 mph ridge stream stays punchy at ~4.6 s
 const MAX_DT = 0.05;          // s: clamp after tab stalls
 const STALL = 0.05;           // m/s: respawn threshold
 const MAX_SIDE = 1280;        // offscreen canvas cap per side
