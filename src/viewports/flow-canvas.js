@@ -1,9 +1,12 @@
 // src/viewports/flow-canvas.js — animated terrain-draped airflow particles.
 // Owns an offscreen <canvas> (~2× the patch, capped at 1280px per side) and a
 // requestAnimationFrame loop that advects ~550 particles through a
-// computeWindField() field and draws each as a smooth curved tapered ribbon:
-// a thin transparent tail growing to a crisp rounded head, with a faint dark
-// casing for readability over bright Topo/Hybrid/LiDAR basemaps.
+// computeWindField() field and draws each as a tadpole: a round bright head
+// dot with a subtle dark casing, plus a smooth tapered tail that narrows in
+// both width and alpha to a hairline transparent tip. The tail is drawn
+// strictly from the recorded position history ring buffer, so it bends and
+// whips around ridges, saddles, and draws — never a rigid stick, never an
+// arrowhead (those live in vector-canvas.js behind the Vectors pill).
 //
 // Colour tracks local thermal drive: katabatic cyan #38bdf8 → neutral silver
 // #cbd5e1 → anabatic amber #fbbf24. The frame is cleared with clearRect every
@@ -22,12 +25,14 @@ const STALL = 0.05;           // m/s: respawn threshold
 const MAX_SIDE = 1280;        // offscreen canvas cap per side
 const MIN_SIDE = 512;
 const MIN_TAIL_PX = 16;       // minimum visible tail at light thermal speeds
-const HEAD_W = 2.4;           // ribbon head width (canvas px)
-const TAIL_W = 0.5;           // ribbon tail width (canvas px)
+const HEAD_R = 2.4;           // round bright head dot radius (canvas px)
+const HEAD_W = 2.2;           // ribbon width just under the head dot
+const TAIL_W = 0.3;           // hairline tip width (canvas px)
 const HEAD_A = 0.95;          // ribbon head alpha
-const TAIL_A = 0.10;          // ribbon tail alpha (fades to transparent)
-const HALO = 'rgba(9, 13, 26, 0.32)';   // faint dark casing
-const HALO_W = HEAD_W + 1.5;
+const TAIL_A = 0.03;          // hairline transparent tip alpha
+const HALO = 'rgba(9, 13, 26, 0.32)';   // faint dark casing along the tail
+const HALO_W = HEAD_W + 1.4;
+const HEAD_HALO = 'rgba(9, 13, 26, 0.5)'; // dark ring under the head dot
 
 const CYAN = [56, 189, 248];    // #38bdf8 katabatic
 const SILVER = [203, 213, 225]; // #cbd5e1 neutral
@@ -74,8 +79,8 @@ export class FlowCanvas {
     this._raf = 0;
     this._last = 0;
     this._pts = new Float32Array(TRAIL * 2);   // readTrail scratch (normalized)
-    this._xs = new Float32Array(TRAIL + 1);    // pixel scratch, newest-first
-    this._ys = new Float32Array(TRAIL + 1);
+    this._xs = new Float32Array(TRAIL + 2);    // pixel scratch, newest-first
+    this._ys = new Float32Array(TRAIL + 2);    // + live head + min-tail extension
     this._tick = this._tick.bind(this);
     this._onVisibility = () => {
       if (document.hidden) this._stop();
@@ -134,9 +139,13 @@ export class FlowCanvas {
     for (let i = 0; i < pool.count; i++) this._drawParticle(i);
   }
 
-  // One tapered ribbon: faint dark casing under a smooth quadratic curve that
-  // widens and brightens from tail to head. Points are stored newest-first so
-  // the head sits at index 0 and any minimum-length extension lands at the end.
+  // One tadpole per particle: a round bright head dot with a subtle dark
+  // casing and a smooth tapered tail drawn strictly from the recorded position
+  // history (never projected backward along the current velocity). Points are
+  // stored newest-first so the head sits at index 0; width and alpha taper per
+  // segment down to a hairline transparent tip, so tails visibly bend and whip
+  // as the airflow curves around ridges, saddles, and draws. No arrowheads
+  // here — those belong to vector-canvas.js behind the Vectors pill.
   _drawParticle(i) {
     const { ctx, pool, _pts: pts, _xs: xs, _ys: ys } = this;
     const n = readTrail(pool, i, pts);
@@ -146,25 +155,42 @@ export class FlowCanvas {
       xs[k] = pts[(n - 1 - k) * 2] * W;
       ys[k] = pts[(n - 1 - k) * 2 + 1] * H;
     }
-    if (n >= 2) {
-      // Guarantee a visible tail at light winds: extend behind the oldest
-      // point along the direction of travel when the trail is too short.
-      const tx = xs[n - 1] - xs[n - 2], ty = ys[n - 1] - ys[n - 2];
+    // Prepend the live position so the head dot tracks the particle exactly
+    // between recorded samples — the head never lags the swimmer.
+    const liveX = pool.x[i] * W, liveY = pool.y[i] * H;
+    if (n >= 1) {
+      const dx = liveX - xs[0], dy = liveY - ys[0];
+      if (dx * dx + dy * dy > 0.25) {
+        xs.copyWithin(1, 0, n);
+        ys.copyWithin(1, 0, n);
+        xs[0] = liveX; ys[0] = liveY;
+        count = n + 1;
+      }
+    }
+    if (count >= 2) {
+      // Guarantee a visible tail at light winds: when the recorded trail is
+      // too short, extend it behind the oldest point along the recorded path
+      // direction (never along the live field vector).
+      const tx = xs[count - 1] - xs[count - 2], ty = ys[count - 1] - ys[count - 2];
       const tl = Math.hypot(tx, ty);
-      const len = Math.hypot(xs[0] - xs[n - 1], ys[0] - ys[n - 1]);
+      const len = Math.hypot(xs[0] - xs[count - 1], ys[0] - ys[count - 1]);
       if (tl > 1e-6 && len < MIN_TAIL_PX) {
         const push = (MIN_TAIL_PX - len) / tl;
-        xs[n] = xs[n - 1] + tx * push;
-        ys[n] = ys[n - 1] + ty * push;
-        count = n + 1;
+        xs[count] = xs[count - 1] + tx * push;
+        ys[count] = ys[count - 1] + ty * push;
+        count += 1;
       }
     }
     const rgb = ribbonRgb(pool.thermal[i]);
     if (count === 1) {
-      // Freshly respawned: a single crisp head dot, no streak.
+      // Freshly respawned: just the round head dot, no streak.
+      ctx.fillStyle = HEAD_HALO;
+      ctx.beginPath();
+      ctx.arc(xs[0], ys[0], HEAD_R + 1, 0, 6.2832);
+      ctx.fill();
       ctx.fillStyle = rgba(rgb, HEAD_A);
       ctx.beginPath();
-      ctx.arc(xs[0], ys[0], HEAD_W * 0.6, 0, 6.2832);
+      ctx.arc(xs[0], ys[0], HEAD_R, 0, 6.2832);
       ctx.fill();
       return;
     }
@@ -175,11 +201,12 @@ export class FlowCanvas {
     ctx.moveTo(xs[0], ys[0]);
     for (let k = 1; k < count; k++) ctx.lineTo(xs[k], ys[k]);
     ctx.stroke();
-    // Tapered colour ribbon: thin transparent tail → crisp rounded head.
+    // Tapered colour tail: hairline transparent tip → full-width bright head.
     for (let k = 0; k < count - 1; k++) {
       const t = (count - 1 - k) / (count - 1); // 1 at head, 0 at tail
-      ctx.strokeStyle = rgba(rgb, TAIL_A + (HEAD_A - TAIL_A) * t);
-      ctx.lineWidth = TAIL_W + (HEAD_W - TAIL_W) * t;
+      const e = Math.pow(t, 1.25);             // graceful late widening
+      ctx.strokeStyle = rgba(rgb, TAIL_A + (HEAD_A - TAIL_A) * e);
+      ctx.lineWidth = TAIL_W + (HEAD_W - TAIL_W) * e;
       ctx.beginPath();
       const ax = k === 0 ? xs[0] : (xs[k] + xs[k - 1]) / 2;
       const ay = k === 0 ? ys[0] : (ys[k] + ys[k - 1]) / 2;
@@ -191,6 +218,15 @@ export class FlowCanvas {
       else ctx.quadraticCurveTo(xs[k], ys[k], bx, by);
       ctx.stroke();
     }
+    // Round bright head dot with a subtle dark casing — the tadpole head.
+    ctx.fillStyle = HEAD_HALO;
+    ctx.beginPath();
+    ctx.arc(xs[0], ys[0], HEAD_R + 1, 0, 6.2832);
+    ctx.fill();
+    ctx.fillStyle = rgba(rgb, HEAD_A);
+    ctx.beginPath();
+    ctx.arc(xs[0], ys[0], HEAD_R, 0, 6.2832);
+    ctx.fill();
   }
 
   destroy() {

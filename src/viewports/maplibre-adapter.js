@@ -26,7 +26,7 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._flowVisible = true;
     this._pendingFlow = null;   // { field, bounds } queued until style load
     this._vectors = null;       // VectorCanvas, created on first setFlowField
-    this._vectorsVisible = true;
+    this._vectorsVisible = false; // Vectors start Off; the app pill owns it
     this._pendingVectors = null;
     this._hillshadeDir = null;  // sun-synced illumination direction (deg)
     this.map = new maplibregl.Map({

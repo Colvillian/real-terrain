@@ -54,10 +54,11 @@ viewport.setTerrainPatch(patch);
 
 register({ id: 'shadows', run: shadowsPlugin });
 
-// --- Layer state: three independent toggles, all default On. ------------------
-// Shadows gates the shadow wash + its opacity row; Flow and Vectors are pure
-// viewport visibility toggles over the shared wind-field solve.
-const layers = { shadows: true, flow: true, vectors: true };
+// --- Layer state: three independent toggles. Startup defaults: Shadows On,
+// Flow On, Vectors Off so the view opens cleanly on the curved swimming wind
+// particles. Shadows gates the shadow wash + its opacity row; Flow and Vectors
+// are pure viewport visibility toggles over the shared wind-field solve.
+const layers = { shadows: true, flow: true, vectors: false };
 
 // --- Weather state (SI internally; HUD converts) -----------------------------
 const weather = {

@@ -102,7 +102,7 @@ test('trail history advances and caps at TRAIL', () => {
   const pool = createParticlePool(4, 11);
   assert.equal(pool.trail, TRAIL);
   for (let s = 0; s < TRAIL + 3; s++) {
-    stepParticles(pool, field, 1 / 60, { speedScale: 1 });
+    stepParticles(pool, field, 1 / 60, { speedScale: 1, trailEvery: 1 });
   }
   for (let i = 0; i < 4; i++) assert.equal(pool.trailCount[i], TRAIL);
   const out = new Float32Array(TRAIL * 2);
@@ -117,7 +117,9 @@ test('trail wraps cleanly, keeping only the most recent TRAIL points', () => {
   const field = makeField(64, 64, 10, 2); // steady east wind
   const pool = createParticlePool(1, 5);
   // Step well past the ring depth so the oldest (spawn) points are overwritten.
-  for (let s = 0; s < TRAIL * 2; s++) stepParticles(pool, field, 1 / 60, { speedScale: 1 });
+  for (let s = 0; s < TRAIL * 2; s++) {
+    stepParticles(pool, field, 1 / 60, { speedScale: 1, trailEvery: 1 });
+  }
   const out = new Float32Array(TRAIL * 2);
   const n = readTrail(pool, 0, out);
   assert.equal(n, TRAIL);
@@ -138,4 +140,55 @@ test('trail resets to a single point on respawn', () => {
     assert.ok(Math.abs(pool.trailX[slot] - pool.x[i]) < 1e-6);
     assert.ok(Math.abs(pool.trailY[slot] - pool.y[i]) < 1e-6);
   }
+});
+
+test('trail records on a cadence, not every step', () => {
+  const field = makeField(64, 64, 10, 1);
+  const pool = createParticlePool(1, 11);
+  const x0 = pool.x[0];
+  stepParticles(pool, field, 1 / 60, { speedScale: 1, trailEvery: 3 });
+  assert.equal(pool.trailCount[0], 1, 'spawn point only after a non-recording step');
+  for (let s = 0; s < 8; s++) {
+    stepParticles(pool, field, 1 / 60, { speedScale: 1, trailEvery: 3 });
+  }
+  // Steps 3, 6 and 9 recorded: spawn + 3 = 4 trail points.
+  assert.equal(pool.trailCount[0], 4);
+  const out = new Float32Array(TRAIL * 2);
+  const n = readTrail(pool, 0, out);
+  assert.equal(n, 4);
+  // Newest recorded point is the position after step 9, not the live position.
+  const expected = x0 + (9 * (1 / 60) * 1) / (10 * 63);
+  assert.ok(Math.abs(out[(n - 1) * 2] - expected) < 1e-6);
+});
+
+test('tail history bends along a curved path (not a straight stick)', () => {
+  const w = 64, h = 64;
+  const field = makeField(w, h, 10, 0); // rotational field: circular advection
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      field.vx[y * w + x] = -(y / h - 0.5) * 40;
+      field.vy[y * w + x] = (x / w - 0.5) * 40;
+    }
+  }
+  const pool = createParticlePool(1, 5);
+  pool.x[0] = 0.65; pool.y[0] = 0.5; // radius 0.15 east of centre
+  pool.age[0] = 0; pool.maxAge[0] = 1e3; // never recycle mid-test
+  for (let s = 0; s < 40; s++) {
+    stepParticles(pool, field, 1 / 60, { speedScale: 100, trailEvery: 1 });
+  }
+  const out = new Float32Array(TRAIL * 2);
+  const n = readTrail(pool, 0, out);
+  assert.equal(n, TRAIL);
+  // Deviation from the head->tip chord must be clearly non-zero: the tail
+  // follows the advected path, so it bends instead of reading as a rigid stick.
+  const ax = out[0], ay = out[1];
+  const bx = out[(n - 1) * 2], by = out[(n - 1) * 2 + 1];
+  const dx = bx - ax, dy = by - ay;
+  const len = Math.hypot(dx, dy) || 1e-9;
+  let maxDev = 0;
+  for (let k = 1; k < n - 1; k++) {
+    const px = out[k * 2] - ax, py = out[k * 2 + 1] - ay;
+    maxDev = Math.max(maxDev, Math.abs(px * dy - py * dx) / len);
+  }
+  assert.ok(maxDev > 1e-3, `tail bends along the arc: deviation ${maxDev}`);
 });

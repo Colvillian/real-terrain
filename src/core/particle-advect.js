@@ -8,13 +8,15 @@
 // leave bounds, stall (speed < stallSpeed), or exceed maxAge.
 //
 // Each particle also keeps a flat typed-array ring buffer of its last TRAIL
-// positions so the renderer can draw smooth tapered tails. The buffer is
-// shared-head: every particle writes its new position into the same slot each
-// step, so reading backwards from pool._head yields the newest point first.
-// The trail resets on respawn so a relocated particle never stretches a line
-// across the map.
+// positions so the renderer can draw smooth tapered tails that bend along the
+// actual advected path. The buffer is shared-head: on every cadence step (once
+// per trailEvery steps) all particles write their position into the same slot,
+// so reading backwards from pool._head yields the newest recorded point first.
+// The slower cadence lets a full tail span ~1.6 s of path, so it visibly bends
+// around terrain turns instead of reading as a rigid stick. The trail resets
+// on respawn so a relocated particle never stretches a line across the map.
 
-export const TRAIL = 9; // ring-buffer depth — smooth 8–10 point tails
+export const TRAIL = 12; // ring-buffer depth — 10–14 point curved tails
 
 function nextRandom(pool) {
   // LCG identical in spirit to synthElevation: deterministic per seed.
@@ -63,6 +65,7 @@ export function createParticlePool(count, seed = 1) {
     trailY: new Float32Array(count * TRAIL),
     trailCount: new Uint8Array(count),
     _head: 0,
+    _sample: 0,
     _seed: seed >>> 0 || 1,
   };
   for (let i = 0; i < count; i++) {
@@ -87,16 +90,21 @@ function sampleBilinear(grid, width, height, px, py) {
 }
 
 // Advance the pool by dtSec over `field` (a computeWindField() result).
-// opts: { speedScale = 2, stallSpeed = 0.05, maxAgeSec = 8 }.
+// opts: { speedScale = 2, stallSpeed = 0.05, maxAgeSec = 8, trailEvery = 8 }.
+// trailEvery is the history cadence: a trail point is recorded every that
+// many steps, so a full tail spans ~1.6 s of advected path and visibly bends
+// around terrain turns instead of reading as a rigid stick.
 export function stepParticles(pool, field, dtSec, opts = {}) {
-  const { speedScale = 2, stallSpeed = 0.05, maxAgeSec = 8 } = opts;
+  const { speedScale = 2, stallSpeed = 0.05, maxAgeSec = 8, trailEvery = 8 } = opts;
   const { width, height, metersPerPixel: mpp, vx, vy, thermalDrive } = field;
   const invX = 1 / ((width - 1) * mpp);   // (m/s)·s -> normalized x
   const invY = 1 / ((height - 1) * mpp);  // (m/s)·s -> normalized y
 
-  // Advance the shared ring head once per step. Every particle writes its new
-  // position into this slot, so reading backwards from it gives newest-first.
-  pool._head = (pool._head + 1) % TRAIL;
+  // Advance the shared ring head only on cadence steps, so reading backwards
+  // from it gives newest-first recorded history.
+  pool._sample = (pool._sample + 1) % trailEvery;
+  const record = pool._sample === 0;
+  if (record) pool._head = (pool._head + 1) % TRAIL;
 
   for (let i = 0; i < pool.count; i++) {
     const px = pool.x[i] * (width - 1);
@@ -118,7 +126,7 @@ export function stepParticles(pool, field, dtSec, opts = {}) {
       pool.age[i] > Math.min(maxAgeSec, pool.maxAge[i])
     ) {
       respawn(pool, i); // resets the trail to the respawn point
-    } else {
+    } else if (record) {
       pushTrail(pool, i);
     }
   }
