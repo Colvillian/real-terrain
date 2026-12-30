@@ -31,6 +31,7 @@ const SPEED_SCALE = 180;      // visual multiplier over physical m/s: a 6 mph
                               // 20 mph ridge stream stays punchy at ~4.6 s
 const MAX_DT = 0.05;          // s: clamp after tab stalls
 const STALL = 0.05;           // m/s: respawn threshold
+const MAX_AGE = 12;           // s: lifetime cap; tadpoles fade in/out at both ends
 const MAX_SIDE = 1280;        // offscreen canvas cap per side
 const MIN_SIDE = 512;
 const MIN_TAIL_PX = 6;        // minimum visible tail at light thermal speeds
@@ -116,7 +117,8 @@ export class FlowCanvas {
     const dt = Math.min(MAX_DT, (now - this._last) / 1000);
     this._last = now;
     stepParticles(this.pool, this.field, dt, {
-      speedScale: SPEED_SCALE, stallSpeed: STALL, activeCount: this._active,
+      speedScale: SPEED_SCALE, stallSpeed: STALL, maxAgeSec: MAX_AGE,
+      activeCount: this._active,
     });
     this._draw();
     if (this._onFrame) this._onFrame();
@@ -178,6 +180,10 @@ export class FlowCanvas {
     // ridges crisp and bold — alpha gates the whole ribbon, brightness lifts
     // the colour toward white-hot at speed.
     const a = speedAlpha(pool.speed[i]);
+    // Life envelope: fade in over the first 0.6 s and out over the last 0.6 s
+    // so respawns read as soft births/deaths, never hard flicker cuts.
+    const lim = Math.min(MAX_AGE, pool.maxAge[i]);
+    const la = Math.min(1, pool.age[i] / 0.6, (lim - pool.age[i]) / 0.6);
     const rgbBase = ribbonRgb(pool.thermal[i]);
     let rgb = a >= 1 ? rgbBase
       : brighten(rgbBase, ((a - SPEED_FLOOR) / (1 - SPEED_FLOOR)) * 0.3);

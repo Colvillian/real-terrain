@@ -24,7 +24,7 @@ test('createParticlePool exposes flat typed arrays in normalized bounds', () => 
     assert.ok(pool.x[i] >= 0 && pool.x[i] <= 1);
     assert.ok(pool.y[i] >= 0 && pool.y[i] <= 1);
     assert.ok(pool.age[i] >= 0 && pool.age[i] < pool.maxAge[i]);
-    assert.ok(pool.maxAge[i] >= 3 && pool.maxAge[i] <= 8);
+    assert.ok(pool.maxAge[i] >= 5 && pool.maxAge[i] <= 12);
   }
 });
 
