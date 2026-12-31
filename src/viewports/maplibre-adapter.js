@@ -1,6 +1,7 @@
 import { ViewportAdapter } from './adapter.js';
 import { FlowSource, imageCoords } from './flow-source.js';
 import { AloftRibbons } from './aloft-ribbons.js';
+import { ThermalPlumes } from './thermal-plumes.js';
 import { BasemapStack } from './basemap-stack.js';
 import { ContourLayer } from './contour-layer.js';
 
@@ -25,6 +26,8 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._flowSource = null;    // FlowSource, created once the map exists
     this._aloft = null;         // AloftRibbons, created on first setAloftField
     this._aloftVisible = true;  // aloft defaults on, matching Flow
+    this._plume = null;         // ThermalPlumes, created on first setThermalField
+    this._plumeVisible = true;  // thermals default on, matching Flow
     this._hillshadeDir = null;  // sun-synced illumination direction (deg)
     this.map = new maplibregl.Map({
       container,
@@ -193,6 +196,8 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._aloft = this._aloft ?? new AloftRibbons({ map: this.map, patch: this.patch });
     this._aloft.setField(aloft);
     this._aloft.setVisible(this._aloftVisible);
+    // Plume columns shear into the same ridge-line envelope the canopy rides.
+    this._plume?.setAloft(aloft);
   }
 
   setAloftVisible(visible) {
@@ -202,6 +207,25 @@ export class MapLibreAdapter extends ViewportAdapter {
 
   setAloftDensity(density) {
     if (this._aloft) this._aloft.setDensity(density);
+  }
+
+  // --- Thermal plume columns ------------------------------------------------
+  // Rising columns seeded over heated ground; their tops shear into the aloft
+  // canopy wind and stand vertical under calm air. Fed the same coupled wind
+  // solve the ground flow uses.
+  setThermalField(wind) {
+    this._plume = this._plume ?? new ThermalPlumes({ map: this.map, patch: this.patch });
+    this._plume.setWind(wind);
+    this._plume.setVisible(this._plumeVisible);
+  }
+
+  setThermalVisible(visible) {
+    this._plumeVisible = visible;
+    if (this._plume) this._plume.setVisible(visible);
+  }
+
+  setThermalDensity(density) {
+    if (this._plume) this._plume.setDensity(density);
   }
 
   // Compass dial click: snap the camera back to true north.
@@ -214,11 +238,13 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._flowSource?.destroy();
     this._flowSource?.remove();
     this._aloft?.destroy();
+    this._plume?.destroy();
     this.map.remove();
   }
 
   resize() {
     this.map.resize();
     this._aloft?.resize();
+    this._plume?.resize();
   }
 }

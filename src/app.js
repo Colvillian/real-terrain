@@ -61,10 +61,10 @@ register({ id: 'thermal', run: thermalPlugin });
 register({ id: 'flow-zones', run: flowZonesPlugin });
 
 // --- Layer state: Shadows/Heat are mutually exclusive ground-wash modes;
-// Flow, Aloft and Zones are independent visibility toggles. Zones shares the
-// opacity slider with the washes. Defaults: Shadows On, Heat Off, Zones Off,
-// Flow and Aloft On (the aloft canopy rides the same Density slider).
-const layers = { shadows: true, heat: false, flow: true, aloft: true, zones: false };
+// Flow, Aloft, Therm and Zones are independent visibility toggles. Zones shares
+// the opacity slider with the washes. Defaults: Shadows On, Heat Off, Zones Off,
+// Flow / Aloft / Therm On (Aloft and Therm scale off the Density slider).
+const layers = { shadows: true, heat: false, flow: true, aloft: true, therm: true, zones: false };
 const activeWash = () => (layers.shadows ? 'shadows' : layers.heat ? 'thermal' : null);
 
 // --- Weather state (SI internally; HUD converts) -----------------------------
@@ -123,6 +123,8 @@ function render() {
   const ms = performance.now() - t0;
 
   viewport.setFlowField(field, patch.bounds);
+  // Thermal plumes ride the same coupled wind solve the ground flow uses.
+  viewport.setThermalField(field);
   // Aloft canopy: terrain layer is WeakMap-cached per patch, so a weather
   // scrub only rebuilds the cheap velocity arrays.
   viewport.setAloftField(getAloftField(patch, weather));
@@ -177,6 +179,7 @@ wireWashControls(hud, layers, {
   onWash: render,
   onFlow: (on) => viewport.setFlowVisible(on),
   onAloft: (on) => viewport.setAloftVisible(on),
+  onTherm: (on) => viewport.setThermalVisible(on),
   onZones: render,
   onOpacity: () => {
     const wash = activeWash();
@@ -189,14 +192,17 @@ wireWashControls(hud, layers, {
 
 // Flow density slider: 0.5×–2.0× of the 550-particle baseline, applied
 // instantly against the pre-allocated pool (src/hud/density.js). The aloft
-// canopy scales off the same slider against its own pre-allocated pool.
+// canopy and the thermal plumes scale off the same slider against their own
+// pre-allocated pools.
 wireDensity(hud, {
   onChange: (d) => {
     viewport.setFlowDensity(d);
     viewport.setAloftDensity(d);
+    viewport.setThermalDensity(d);
   },
 });
 viewport.setAloftVisible(layers.aloft);
+viewport.setThermalVisible(layers.therm);
 
 // Compact panel collapse: everything but the header row hides.
 hud.collapse.addEventListener('click', () => {

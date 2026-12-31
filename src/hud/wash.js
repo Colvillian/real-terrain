@@ -4,7 +4,7 @@
 // Zones shares the opacity slider with the ground washes. Pure DOM glue: the
 // app owns the layers state and re-renders through the callbacks.
 
-export function wireWashControls(hud, layers, { onWash, onFlow, onAloft, onZones, onOpacity }) {
+export function wireWashControls(hud, layers, { onWash, onFlow, onAloft, onTherm, onZones, onOpacity }) {
   const setPill = (btn, on) => {
     btn.classList.toggle('on', on);
     btn.setAttribute('aria-pressed', String(on));
@@ -14,6 +14,7 @@ export function wireWashControls(hud, layers, { onWash, onFlow, onAloft, onZones
     setPill(hud.heat, layers.heat);
     setPill(hud.flow, layers.flow);
     setPill(hud.aloft, layers.aloft);
+    setPill(hud.therm, layers.therm);
     setPill(hud.zones, layers.zones);
     hud.opacityRow.hidden = !(layers.shadows || layers.heat || layers.zones);
     hud.heatLegend.hidden = !layers.heat;
@@ -39,6 +40,11 @@ export function wireWashControls(hud, layers, { onWash, onFlow, onAloft, onZones
     layers.aloft = !layers.aloft;
     sync();
     onAloft(layers.aloft);
+  });
+  hud.therm.addEventListener('click', () => {
+    layers.therm = !layers.therm;
+    sync();
+    onTherm(layers.therm);
   });
   hud.zones.addEventListener('click', () => {
     layers.zones = !layers.zones;

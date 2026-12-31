@@ -14,6 +14,7 @@ export const hud = {
   heatLegend: document.getElementById('hud-heat-legend'),
   flow: document.getElementById('hud-flow'),
   aloft: document.getElementById('hud-aloft'),
+  therm: document.getElementById('hud-therm'),
 
   zones: document.getElementById('hud-zones'),
   opacityRow: document.getElementById('hud-opacity-row'),

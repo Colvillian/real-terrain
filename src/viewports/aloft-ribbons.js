@@ -16,10 +16,10 @@ import {
 } from '../core/aloft-advect.js';
 import { speedAlpha, SPEED_FLOOR } from '../core/particle-advect.js';
 import { brighten, rgba, ELECTRIC } from './flow-ribbons.js';
+import { project3 } from './proj3.js';
 
 const SEED = 20261230, SPEED_SCALE = 20; // seed / visual m/s multiplier
 const MAX_DT = 0.05, TRAIL_EVERY = 24, CALM_MS = 0.4; // stall clamp / record cadence / calm gate
-const CIRC = 2 * Math.PI * 6371008.8; // MapLibre's MercatorCoordinate z reference
 const ICE = [205, 220, 238];          // silver-ice cool-white base
 const HEAD_W = 1.6, TAIL_W = 0.25;    // ribbon width under head / hairline tip
 const HEAD_A = 0.85, TAIL_A = 0.02;   // head alpha / transparent tip alpha
@@ -112,15 +112,7 @@ export class AloftRibbons {
 
   // World (lon, lat, z metres) -> screen pixels through the live camera.
   _proj(lon, lat, z, out) {
-    const cx = (lon + 180) / 360;
-    const cy = (180 - 180 / Math.PI * Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360))) / 360;
-    const cz = z / (CIRC * Math.cos(lat * Math.PI / 180));
-    const m = this.map.transform.mercatorMatrix;
-    const ax = m[0] * cx + m[4] * cy + m[8] * cz + m[12];
-    const ay = m[1] * cx + m[5] * cy + m[9] * cz + m[13];
-    const aw = m[3] * cx + m[7] * cy + m[11] * cz + m[15];
-    out[0] = (ax / aw * 0.5 + 0.5) * this._w;
-    out[1] = (0.5 - ay / aw * 0.5) * this._h;
+    project3(this.map, this._w, this._h, lon, lat, z, out);
   }
 
   _draw() {
