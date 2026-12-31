@@ -9,8 +9,8 @@
 // 192,40,168 on light grounds, bright 240,76,224 on dark; separating/parting
 // air renders blue — deep 32,116,224 on light, bright 88,196,255 on dark —
 // at raised 0.52–0.85 alpha so the clouds read bold. Soft spans are world
-// metres (rotor ~200 m, parting ~140 m) converted to px per frame with a
-// 60/46 px floor, so they scale gently with zoom and stay readable out wide.
+// metres (rotor ~100 m, parting ~70 m) converted to px per frame with a
+// 30/23 px floor, so they scale gently with zoom and stay readable out wide.
 // Owned by FlowCanvas: stepped and drawn on the flow rAF, visible whenever
 // Flow is on, scaled by Density + Opacity.
 
@@ -31,8 +31,8 @@ const PALETTES = {
     rotorA: [0.58, 0.82], partingA: [0.52, 0.78],
   },
 };
-const ROTOR_SPAN_M = 200, PARTING_SPAN_M = 140;    // soft blob spans in metres
-const ROTOR_FLOOR_PX = 60, PARTING_FLOOR_PX = 46;  // px floors at wide zoom
+const ROTOR_SPAN_M = 100, PARTING_SPAN_M = 70;    // soft blob spans in metres
+const ROTOR_FLOOR_PX = 30, PARTING_FLOOR_PX = 23; // px floors at wide zoom
 const SPRITE_PX = 96;                              // round feathered blob
 
 function makeBlobSprite(rgb) {

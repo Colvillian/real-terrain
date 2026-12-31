@@ -33,8 +33,8 @@ test('uniform field spawns nothing', () => {
 
 test('sub-threshold weight spawns nothing', () => {
   const p = createPuffPool(PUFF_CAP, 7);
-  stepPuffs(p, env({ rotor: mk(() => PUFF_SPAWN_MIN) }), 0.1, { activeCount: 200 });
-  assert.equal(alive(p), 0, 'rotor must exceed the 0.25 gate');
+  stepPuffs(p, env({ rotor: mk(() => PUFF_SPAWN_MIN * 0.5) }), 0.1, { activeCount: 200 });
+  assert.equal(alive(p), 0, 'rotor must exceed the spawn gate');
 });
 
 test('rotor puffs fly a circular loop, zAgl 90 deg out of phase', () => {

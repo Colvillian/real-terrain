@@ -2,8 +2,8 @@
 // the flow diagnostics say the air collides or splits. Pure math only: no DOM,
 // no MapLibre, no window. Node-testable.
 //
-// Spawn is a CDF over pixels with rotor > 0.25 (type 'rotor') or parting >
-// 0.25 (type 'parting'); zero weight anywhere → zero puffs. Nothing spawns
+// Spawn is a CDF over pixels with rotor > 0.10 (type 'rotor') or parting >
+// 0.10 (type 'parting'); zero weight anywhere → zero puffs. Nothing spawns
 // on uniform slopes, aligned flow, or calm air — wind speed, direction and
 // time move the collision/seam pattern, and the puffs follow it.
 //
@@ -15,7 +15,7 @@
 
 export const PUFF_BASE = 200;          // active eddies at 1.0× density
 export const PUFF_CAP = PUFF_BASE * 2; // pool allocated once at the 2.0× ceiling
-export const PUFF_SPAWN_MIN = 0.25;    // map value above which a cell can spawn
+export const PUFF_SPAWN_MIN = 0.10;    // map value above which a cell can spawn
 
 const ROTOR_LIFE_LO = 5, ROTOR_LIFE_HI = 9;   // s (doubled for readability)
 const PARTING_LIFE_LO = 7, PARTING_LIFE_HI = 11;
