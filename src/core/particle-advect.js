@@ -43,7 +43,7 @@ function respawn(pool, i) {
   pool.prevX[i] = x;
   pool.prevY[i] = y;
   pool.age[i] = 0;
-  pool.maxAge[i] = 3 + nextRandom(pool) * 5; // 3–8 s lifetime
+  pool.maxAge[i] = 5 + nextRandom(pool) * 7; // 5–12 s lifetime
   // Reset the trail to just the respawn point — no streak across the map.
   pool.trailCount[i] = 1;
   const slot = i * TRAIL + pool._head;

@@ -1,10 +1,11 @@
 // src/hud/wash.js — ground-wash controls: the mutually exclusive Shadows/Heat
-// pill pair, the shared opacity slider, and the Heat micro-legend. Flow and
+// pill pair, the shared opacity slider, the Heat micro-legend and the
+// Flow/Aloft ribbon-colour legend. Flow and
 // Zones are wired here too but stay fully independent visibility toggles;
 // Zones shares the opacity slider with the ground washes. Pure DOM glue: the
 // app owns the layers state and re-renders through the callbacks.
 
-export function wireWashControls(hud, layers, { onWash, onFlow, onZones, onOpacity }) {
+export function wireWashControls(hud, layers, { onWash, onFlow, onAloft, onEnv, onTherm, onZones, onOpacity }) {
   const setPill = (btn, on) => {
     btn.classList.toggle('on', on);
     btn.setAttribute('aria-pressed', String(on));
@@ -13,9 +14,14 @@ export function wireWashControls(hud, layers, { onWash, onFlow, onZones, onOpaci
     setPill(hud.shadows, layers.shadows);
     setPill(hud.heat, layers.heat);
     setPill(hud.flow, layers.flow);
+    setPill(hud.aloft, layers.aloft);
+    setPill(hud.env, layers.env);
+    setPill(hud.therm, layers.therm);
     setPill(hud.zones, layers.zones);
     hud.opacityRow.hidden = !(layers.shadows || layers.heat || layers.zones);
     hud.heatLegend.hidden = !layers.heat;
+    // Ribbon-colour legend rides with whichever particle layer is visible.
+    hud.flowLegend.hidden = !(layers.flow || layers.aloft);
   };
   hud.shadows.addEventListener('click', () => {
     layers.shadows = !layers.shadows;
@@ -33,6 +39,21 @@ export function wireWashControls(hud, layers, { onWash, onFlow, onZones, onOpaci
     layers.flow = !layers.flow;
     sync();
     onFlow(layers.flow);
+  });
+  hud.aloft.addEventListener('click', () => {
+    layers.aloft = !layers.aloft;
+    sync();
+    onAloft(layers.aloft);
+  });
+  hud.env.addEventListener('click', () => {
+    layers.env = !layers.env;
+    sync();
+    onEnv(layers.env);
+  });
+  hud.therm.addEventListener('click', () => {
+    layers.therm = !layers.therm;
+    sync();
+    onTherm(layers.therm);
   });
   hud.zones.addEventListener('click', () => {
     layers.zones = !layers.zones;

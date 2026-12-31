@@ -26,11 +26,12 @@ import { ribbonRgb, brighten, turbTint, rgba } from './flow-ribbons.js';
 const PARTICLES = 550;        // baseline active count at 1.0× density
 const POOL_CAP = PARTICLES * 2; // pool allocated once at the 2.0× ceiling
 const SEED = 20261015;
-const SPEED_SCALE = 180;      // visual multiplier over physical m/s: a 6 mph
-                              // breeze drifts the ~7 km patch in ~15 s while a
-                              // 20 mph ridge stream stays punchy at ~4.6 s
+const SPEED_SCALE = 60;       // visual multiplier over physical m/s: a 9 mph
+                              // breeze drifts the ~7 km patch in ~29 s, a
+                              // languid suspended swim rather than a streak
 const MAX_DT = 0.05;          // s: clamp after tab stalls
 const STALL = 0.05;           // m/s: respawn threshold
+const MAX_AGE = 12;           // s: lifetime cap; tadpoles fade in/out at both ends
 const MAX_SIDE = 1280;        // offscreen canvas cap per side
 const MIN_SIDE = 512;
 const MIN_TAIL_PX = 6;        // minimum visible tail at light thermal speeds
@@ -39,9 +40,8 @@ const HEAD_W = 2.2;           // ribbon width just under the head dot
 const TAIL_W = 0.3;           // hairline tip width (canvas px)
 const HEAD_A = 0.95;          // ribbon head alpha
 const TAIL_A = 0.03;          // hairline transparent tip alpha
-const HALO = 'rgba(9, 13, 26, 0.32)';   // faint dark casing along the tail
+const HALO_RGB = [9, 13, 26];     // dark casing under ribbon and head dot
 const HALO_W = HEAD_W + 1.4;
-const HEAD_HALO = 'rgba(9, 13, 26, 0.5)'; // dark ring under the head dot
 
 export class FlowCanvas {
   // onFrame (optional): called after every drawn frame. The MapLibre adapter
@@ -116,7 +116,8 @@ export class FlowCanvas {
     const dt = Math.min(MAX_DT, (now - this._last) / 1000);
     this._last = now;
     stepParticles(this.pool, this.field, dt, {
-      speedScale: SPEED_SCALE, stallSpeed: STALL, activeCount: this._active,
+      speedScale: SPEED_SCALE, stallSpeed: STALL, maxAgeSec: MAX_AGE,
+      activeCount: this._active, trailEvery: 15, // ~0.5 s ribbon: sleek, not cometary
     });
     this._draw();
     if (this._onFrame) this._onFrame();
@@ -178,6 +179,10 @@ export class FlowCanvas {
     // ridges crisp and bold — alpha gates the whole ribbon, brightness lifts
     // the colour toward white-hot at speed.
     const a = speedAlpha(pool.speed[i]);
+    // Life envelope: fade in over the first 0.6 s and out over the last 0.6 s
+    // so respawns read as soft births/deaths, never hard flicker cuts.
+    const lim = Math.min(MAX_AGE, pool.maxAge[i]);
+    const la = Math.max(0, Math.min(1, pool.age[i] / 0.6, (lim - pool.age[i]) / 0.6));
     const rgbBase = ribbonRgb(pool.thermal[i]);
     let rgb = a >= 1 ? rgbBase
       : brighten(rgbBase, ((a - SPEED_FLOOR) / (1 - SPEED_FLOOR)) * 0.3);
@@ -187,10 +192,10 @@ export class FlowCanvas {
           pool.x[i] * (this.field.width - 1), pool.y[i] * (this.field.height - 1))
       : 0;
     rgb = turbTint(rgb, turb);
-    const headA = HEAD_A * a;
+    const headA = HEAD_A * a * la;
     if (count === 1) {
       // Freshly respawned: just the round head dot, no streak.
-      ctx.fillStyle = HEAD_HALO;
+      ctx.fillStyle = rgba(HALO_RGB, 0.5 * la);
       ctx.beginPath();
       ctx.arc(xs[0], ys[0], HEAD_R + 1, 0, 6.2832);
       ctx.fill();
@@ -201,7 +206,7 @@ export class FlowCanvas {
       return;
     }
     // Faint dark casing along the whole ribbon for bright-basemap legibility.
-    ctx.strokeStyle = HALO;
+    ctx.strokeStyle = rgba(HALO_RGB, 0.32 * la);
     ctx.lineWidth = HALO_W;
     ctx.beginPath();
     ctx.moveTo(xs[0], ys[0]);
@@ -211,7 +216,7 @@ export class FlowCanvas {
     for (let k = 0; k < count - 1; k++) {
       const t = (count - 1 - k) / (count - 1); // 1 at head, 0 at tail
       const e = Math.pow(t, 1.25);             // graceful late widening
-      ctx.strokeStyle = rgba(rgb, (TAIL_A + (HEAD_A - TAIL_A) * e) * a);
+      ctx.strokeStyle = rgba(rgb, (TAIL_A + (HEAD_A - TAIL_A) * e) * a * la);
       ctx.lineWidth = TAIL_W + (HEAD_W - TAIL_W) * e;
       ctx.beginPath();
       const ax = k === 0 ? xs[0] : (xs[k] + xs[k - 1]) / 2;
@@ -225,7 +230,7 @@ export class FlowCanvas {
       ctx.stroke();
     }
     // Round bright head dot with a subtle dark casing — the tadpole head.
-    ctx.fillStyle = HEAD_HALO;
+    ctx.fillStyle = rgba(HALO_RGB, 0.5 * la);
     ctx.beginPath();
     ctx.arc(xs[0], ys[0], HEAD_R + 1, 0, 6.2832);
     ctx.fill();
