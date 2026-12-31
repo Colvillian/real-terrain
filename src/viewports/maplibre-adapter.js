@@ -148,6 +148,7 @@ export class MapLibreAdapter extends ViewportAdapter {
   setBasemap(id) {
     if (!this._basemaps) return;
     this._basemaps.set(id);
+    this._flowSource.setBasemapTheme(this._basemaps.theme);
     if (this._ready) this._reorder();
   }
 
@@ -195,8 +196,7 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._flowSource.setPuffOpacity(opacity);
   }
 
-  // Density slider: scales the active particle count. The pool is allocated
-  // once at the 2.0× ceiling, so this never recreates sources or allocates.
+  // Density slider: scales the active particle count (pool pre-allocated).
   setFlowDensity(density) {
     this._flowSource.setDensity(density);
   }

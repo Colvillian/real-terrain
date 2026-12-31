@@ -17,6 +17,7 @@ export class FlowSource {
     this._canvas = null;
     this._ready = false;
     this._visible = true;
+    this._theme = 'light'; // active basemap theme for the puff palette
     this._pending = null; // { bounds } queued until the style is ready
   }
 
@@ -30,6 +31,7 @@ export class FlowSource {
       map: this.map,
       onFrame: () => this._push(),
     });
+    this._canvas.setBasemapTheme(this._theme);
     this._canvas.setField(field, bounds, elevation);
     this._pending = { bounds };
     if (this._ready) this._apply(this._pending);
@@ -82,6 +84,11 @@ export class FlowSource {
 
   setPuffOpacity(opacity) {
     if (this._canvas) this._canvas.setPuffOpacity(opacity);
+  }
+
+  setBasemapTheme(theme) {
+    this._theme = theme;
+    if (this._canvas) this._canvas.setBasemapTheme(theme);
   }
 
   destroy() {

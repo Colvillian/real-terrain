@@ -109,6 +109,8 @@ export class FlowCanvas {
 
   setPuffOpacity(opacity) { this._puffs?.setOpacity(opacity); }
 
+  setBasemapTheme(theme) { this._puffs?.setBasemapTheme(theme); }
+
   _maybeStart() {
     if (this.visible && this.field && !this._raf && !document.hidden) this._start();
   }

@@ -20,6 +20,9 @@ export class BasemapStack {
     this.id = DEFAULT_BASEMAP_ID;
   }
 
+  // Light vs dark ground: the puff renderer picks its palette from this.
+  get theme() { return BASEMAPS[this.id].theme; }
+
   // Real 3D relief rides its own DEM source ('dem-terrain'), separate from
   // the hillshade's 'dem-shade'. Sharing one source made MapLibre's terrain
   // wrapper fetch tiles into a lightweight cache that never decoded them,
