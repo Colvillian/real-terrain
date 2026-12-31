@@ -112,7 +112,6 @@ export class MapLibreAdapter extends ViewportAdapter {
   setBasemap(id) {
     if (!this._basemaps) return;
     this._basemaps.set(id);
-    this._flowSource.setBasemapTheme(this._basemaps.theme);
     this._seams?.setBasemapTheme(this._basemaps.theme);
     if (this._ready) this._reorder();
   }
@@ -145,20 +144,15 @@ export class MapLibreAdapter extends ViewportAdapter {
 
   // --- Airflow particles ---------------------------------------------------
   // Ground flow: FlowCanvas draped over the 3D DEM as a raster above the
-  // active overlay (FlowSource owns the image-source lifecycle). Turbulence
-  // puffs ride the same canvas tick on a screen-space layer.
-  setFlowField(field, bounds, elevation) {
-    this._flowSource.setField(field, bounds, elevation);
+  // active overlay (FlowSource owns the image-source lifecycle).
+  setFlowField(field, bounds) {
+    this._flowSource.setField(field, bounds);
   }
 
   setFlowVisible(visible) {
     this._flowVisible = visible;
     this._flowSource.setVisible(visible);
     this._seams?.setVisible(visible);
-  }
-
-  setFlowPuffOpacity(opacity) {
-    this._flowSource.setPuffOpacity(opacity);
   }
 
   // Collision & parting vector seams: magenta rotors, blue partings, visible

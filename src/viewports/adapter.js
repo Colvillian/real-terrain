@@ -42,18 +42,13 @@ export class ViewportAdapter {
   removeOverlay(id) { throw new Error('not implemented'); }
 
   // Attach the animated airflow particle layer: `field` is a
-  // computeWindField() result, `bounds` the corner array the field covers,
-  // `elevation` the patch DEM the turbulence puffs stand on.
+  // computeWindField() result, `bounds` the corner array the field covers.
   // eslint-disable-next-line no-unused-vars
-  setFlowField(field, bounds, elevation) { throw new Error('not implemented'); }
+  setFlowField(field, bounds) { throw new Error('not implemented'); }
 
   // Show/hide the airflow particle layer.
   // eslint-disable-next-line no-unused-vars
   setFlowVisible(visible) { throw new Error('not implemented'); }
-
-  // Opacity of the turbulence puff layer (shared slider, 0..1).
-  // eslint-disable-next-line no-unused-vars
-  setFlowPuffOpacity(opacity) { throw new Error('not implemented'); }
 
   // Re-fit the map after a container resize.
   resize() { throw new Error('not implemented'); }

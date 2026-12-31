@@ -16,16 +16,12 @@
 // ring buffer in core/particle-advect.js. The loop pauses cleanly while the
 // tab is hidden or Flow is toggled off, and is fully decoupled from the Time
 // Play/Pause clock: wind streams keep advecting whenever Flow is On.
-// Turbulence puffs (core/turbulence-puffs.js) ride the same tick on a
-// screen-space canvas: 3D wisps spawned only where rotor/parting diagnostics
-// fire, scaled by the Density and Opacity sliders.
 
 import {
   createParticlePool, stepParticles, readTrail, speedAlpha, SPEED_FLOOR, TRAIL,
   sampleBilinear,
 } from '../core/particle-advect.js';
 import { ribbonRgb, brighten, turbTint, rgba } from './flow-ribbons.js';
-import { TurbulencePuffs } from './turbulence-puffs.js';
 
 const PARTICLES = 550;        // baseline active count at 1.0× density
 const POOL_CAP = PARTICLES * 2; // pool allocated once at the 2.0× ceiling
@@ -50,8 +46,7 @@ const HALO_W = HEAD_W + 1.4;
 export class FlowCanvas {
   // onFrame (optional): called after every drawn frame. The MapLibre adapter
   // uses it to push the canvas through its image-source updateImage() path.
-  // map (optional): when given, owns a screen-space TurbulencePuffs layer.
-  constructor({ map, onFrame } = {}) {
+  constructor({ onFrame } = {}) {
     this.canvas = document.createElement('canvas');
     this.canvas.width = MIN_SIDE;
     this.canvas.height = MIN_SIDE;
@@ -63,8 +58,6 @@ export class FlowCanvas {
     this._active = PARTICLES;
     this.field = null;
     this.visible = false;
-    this._puffs = map ? new TurbulencePuffs({ map }) : null;
-    this._puffsOn = false; // vector seams own the collision/parting read
     this._onFrame = onFrame ?? null;
     this._raf = 0;
     this._last = 0;
@@ -79,7 +72,7 @@ export class FlowCanvas {
     document.addEventListener('visibilitychange', this._onVisibility);
   }
 
-  setField(field, bounds, elevation) {
+  setField(field, bounds) {
     this.field = field;
     // Offscreen canvas ≈ 2× the patch resolution, capped for texture upload.
     const w = Math.min(MAX_SIDE, Math.max(MIN_SIDE, field.width * 2));
@@ -88,13 +81,11 @@ export class FlowCanvas {
       this.canvas.width = w;
       this.canvas.height = h;
     }
-    this._puffs?.setField(field, bounds, elevation);
     this._maybeStart();
   }
 
   setVisible(visible) {
     this.visible = visible;
-    this._puffs?.setVisible(visible && this._puffsOn);
     if (visible) this._maybeStart();
     else this._stop();
   }
@@ -105,12 +96,7 @@ export class FlowCanvas {
     const d = Math.max(0.5, Math.min(2, density));
     this._density = d;
     this._active = Math.round(PARTICLES * d);
-    this._puffs?.setDensity(d);
   }
-
-  setPuffOpacity(opacity) { this._puffs?.setOpacity(opacity); }
-
-  setBasemapTheme(theme) { this._puffs?.setBasemapTheme(theme); }
 
   _maybeStart() {
     if (this.visible && this.field && !this._raf && !document.hidden) this._start();
@@ -134,7 +120,6 @@ export class FlowCanvas {
       activeCount: this._active, trailEvery: 15, // ~0.5 s ribbon: sleek, not cometary
     });
     this._draw();
-    if (this._puffsOn) { this._puffs?.step(dt); this._puffs?.draw(); }
     if (this._onFrame) this._onFrame();
     this._raf = requestAnimationFrame(this._tick);
   }
@@ -258,7 +243,6 @@ export class FlowCanvas {
   destroy() {
     this._stop();
     document.removeEventListener('visibilitychange', this._onVisibility);
-    this._puffs?.destroy();
     this.field = null;
   }
 }
