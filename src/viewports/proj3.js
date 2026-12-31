@@ -8,11 +8,15 @@
 
 const CIRC = 2 * Math.PI * 6371008.8; // MapLibre's MercatorCoordinate z reference
 
-// World (lon, lat, z metres) -> screen pixels in a width×height viewport.
+// World (lon, lat, z metres ASL) -> screen pixels in a width×height viewport.
+// z is absolute (metres ASL). MapLibre's mercatorMatrix is referenced to the
+// camera's own terrain height (transform.elevation), so the z passed in must
+// be made RELATIVE to it first; feeding absolute z double-counts the camera
+// elevation and floats every suspended layer ~1 km above the rock.
 export function project3(map, width, height, lon, lat, z, out) {
   const cx = (lon + 180) / 360;
   const cy = (180 - 180 / Math.PI * Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360))) / 360;
-  const cz = z / (CIRC * Math.cos(lat * Math.PI / 180));
+  const cz = (z - map.transform.elevation) / (CIRC * Math.cos(lat * Math.PI / 180));
   const m = map.transform.mercatorMatrix;
   const ax = m[0] * cx + m[4] * cy + m[8] * cz + m[12];
   const ay = m[1] * cx + m[5] * cy + m[9] * cz + m[13];
