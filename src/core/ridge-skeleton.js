@@ -1,36 +1,31 @@
-// src/core/ridge-skeleton.js — always-cached multi-scale ridge & finger
-// skeleton for a TerrainPatch: positive-TPI crest polylines at three physical
-// scales (primary spines, secondary fingers, tertiary sub-fingers) plus a
-// smoothed spine-continuity mask that downstream seam math reads instead of
-// hardcoding turbulence locations. WeakMap-cached per patch: solved once per
-// terrain load and kept hot even while the Ridges HUD layer is hidden.
-// Pure math: no DOM, no MapLibre, no window. Node-testable.
+// src/core/ridge-skeleton.js — always-cached multi-scale ridge skeleton for a
+// TerrainPatch, extracted by D8 flow accumulation on the inverted smoothed
+// DEM: water runs up-slope onto the crests, so high-accumulation channels are
+// the exact ridge divides — continuous, branching, zero sideways contour
+// hooks. Three accumulation tiers (primary spines, secondary fingers,
+// tertiary sub-fingers) plus the valley/draw bottoms from the same helper on
+// the plain DEM, plus a log-scaled smoothed spine mask that downstream seam
+// math reads instead of hardcoding turbulence locations. WeakMap-cached per
+// patch. Pure math: no DOM, no MapLibre, no window. Node-testable.
 
 import { boxMean } from './grid-filters.js';
 import { traceRidgeLines } from './line-tracer.js';
+import { d8FlowAccumulation } from './flow-accum.js';
 
 const CACHE = new WeakMap();
 
-// Tier ladder. radiusM: boxMean window (metres) for the TPI reference scale;
-// threshold: minimum TPI prominence (metres) to count as crest; minLengthM:
-// stray-fragment prune. stampR/weight feed the spineMask crest ribbon.
+// Tier ladder. areaM2: accumulation threshold in square metres (divided by
+// mpp² so the same physical catchment size selects the same pixels at any
+// resolution); minLengthM: stray-fragment prune.
 const TIERS = [
-  { key: 'primary', radiusM: 360, threshold: 8, minLengthM: 220, stampR: 4, weight: 1 },
-  { key: 'secondary', radiusM: 170, threshold: 4, minLengthM: 130, stampR: 3, weight: 0.55 },
-  { key: 'tertiary', radiusM: 75, threshold: 2, minLengthM: 80, stampR: 2, weight: 0.3 },
+  { key: 'primary', areaM2: 60000, minLengthM: 220 },
+  { key: 'secondary', areaM2: 20000, minLengthM: 130 },
+  { key: 'tertiary', areaM2: 8000, minLengthM: 80 },
 ];
-const SPINE_SMOOTH_M = 45; // light ~45 m smoothing of the spine mask
-const SUPPRESS_RAD = 2;    // px dilation: lower tiers never re-trace on top
-
-// Positive topographic index: elevation minus the box mean over the tier's
-// physical reference window. Crests read high, valley floors read negative.
-function tierTpi(elev, width, height, mpp, radiusM) {
-  const r = Math.max(1, Math.round(radiusM / mpp));
-  const mean = boxMean(elev, width, height, r);
-  const tpi = new Float32Array(width * height);
-  for (let i = 0; i < tpi.length; i++) tpi[i] = elev[i] - mean[i];
-  return tpi;
-}
+const DRAW_AREA_M2 = 15000;   // valley/draw bottoms: creek & side-draw axes
+const PRE_SMOOTH_M = 40;      // boxMean radius (metres) killing 15 m pixel jitter
+const SPINE_SMOOTH_M = 45;    // light ~45 m smoothing of the spine mask
+const SUPPRESS_RAD = 2;       // px dilation: lower tiers never re-trace on top
 
 // Rasterize traced polylines back to crest pixels (for tier suppression).
 function linesToMask(lines, width, height) {
@@ -65,68 +60,84 @@ function dilate(mask, width, height, rad) {
   return out;
 }
 
-// Stamp each polyline as a linear-falloff disk ribbon into the spine field;
-// overlapping stamps keep the max, so the blend stays continuous along crests.
-function stampLines(field, width, height, lines, stampR, weight) {
-  for (const line of lines) {
-    for (const p of line) {
-      const cx = p.u * width, cy = p.v * height;
-      const x0 = Math.max(0, Math.floor(cx - stampR));
-      const x1 = Math.min(width - 1, Math.ceil(cx + stampR));
-      const y0 = Math.max(0, Math.floor(cy - stampR));
-      const y1 = Math.min(height - 1, Math.ceil(cy + stampR));
-      for (let y = y0; y <= y1; y++) {
-        for (let x = x0; x <= x1; x++) {
-          const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
-          if (d > stampR) continue;
-          const i = y * width + x;
-          const val = weight * (1 - d / stampR);
-          if (val > field[i]) field[i] = val;
-        }
-      }
-    }
-  }
-}
-
-// getRidgeSkeleton(patch) → { primary, secondary, tertiary, spineMask, stats }
-// Runs once per TerrainPatch (WeakMap cache) and returns the identical object
-// on every later call, so seam math and the renderer share one solve.
+// getRidgeSkeleton(patch) → { primary, secondary, tertiary, draws,
+// spineMask, stats }. Runs once per TerrainPatch (WeakMap cache) and returns
+// the identical object on every later call, so seam math and the renderer
+// share one solve.
 export function getRidgeSkeleton(patch) {
   const hit = CACHE.get(patch);
   if (hit) return hit;
   const { elevation: elev, width, height, metersPerPixel: mpp } = patch;
+  const n = width * height;
+
+  // 1. Pre-smooth the DEM (~40 m boxMean) so 15 m pixel jitter and road cuts
+  //    can't seed spurious drainage paths.
+  const smooth = boxMean(elev, width, height,
+    Math.max(1, Math.round(PRE_SMOOTH_M / mpp)));
+
+  // 2. D8 flow accumulation on the inverted DEM: channels are the ridge
+  //    divides. Pixels above an area threshold chain into polylines; each
+  //    lower tier knocks out the higher tiers' pixels first.
+  const inv = new Float32Array(n);
+  for (let i = 0; i < n; i++) inv[i] = -smooth[i];
+  const acc = d8FlowAccumulation(inv, width, height);
+  const cellM2 = mpp * mpp;
+
   const tiers = {};
   const stats = {};
-  let suppress = new Uint8Array(width * height);
-  const spine = new Float32Array(width * height);
+  let suppress = new Uint8Array(n);
   for (const tier of TIERS) {
-    const tpi = tierTpi(elev, width, height, mpp, tier.radiusM);
-    const work = new Float32Array(tpi);
-    for (let i = 0; i < work.length; i++) {
+    const th = tier.areaM2 / cellM2;
+    const work = new Float32Array(acc);
+    for (let i = 0; i < n; i++) {
       if (suppress[i]) work[i] = -1e9; // knocked out by a higher tier
     }
     const lines = traceRidgeLines(work, width, height, mpp, {
-      threshold: tier.threshold, minLengthM: tier.minLengthM, smoothPasses: 2,
+      threshold: th, minLengthM: tier.minLengthM, smoothPasses: 2,
+      crestMode: 'threshold',
     });
     tiers[tier.key] = lines;
     stats[tier.key] = lines.length;
     const fresh = linesToMask(lines, width, height);
-    for (let i = 0; i < fresh.length; i++) fresh[i] |= suppress[i];
+    for (let i = 0; i < n; i++) fresh[i] |= suppress[i];
     suppress = dilate(fresh, width, height, SUPPRESS_RAD);
-    stampLines(spine, width, height, lines, tier.stampR, tier.weight);
   }
-  // Light ~45 m smoothing, then normalize the weighted blend into 0..1.
-  const smooth = boxMean(spine, width, height,
-    Math.max(1, Math.round(SPINE_SMOOTH_M / mpp)));
+
+  // 3. Valley/draw bottoms: the same D8 helper on the plain DEM.
+  const accDraw = d8FlowAccumulation(smooth, width, height);
+  const draws = traceRidgeLines(accDraw, width, height, mpp, {
+    threshold: DRAW_AREA_M2 / cellM2, minLengthM: 120, smoothPasses: 2,
+    crestMode: 'threshold',
+  });
+  stats.draws = draws.length;
+
+  // 4. spineMask: log-scaled ridge accumulation over the tertiary divide
+  //    threshold (only genuine ridge channels contribute), smoothed ~45 m,
+  //    normalized into 0..1. Off-ridge pixels read 0, so the seam boost stays
+  //    a ridge ribbon rather than a whole-patch wash.
+  const spineFloor = TIERS[TIERS.length - 1].areaM2 / cellM2;
+  const spine = new Float32Array(n);
   let max = 0;
-  for (const v of smooth) if (v > max) max = v;
-  if (max > 0) {
-    for (let i = 0; i < smooth.length; i++) smooth[i] = Math.min(1, smooth[i] / max);
+  for (let i = 0; i < n; i++) {
+    if (acc[i] >= spineFloor) {
+      spine[i] = Math.log(acc[i]);
+      if (spine[i] > max) max = spine[i];
+    }
+  }
+  const spineSmooth = boxMean(spine, width, height,
+    Math.max(1, Math.round(SPINE_SMOOTH_M / mpp)));
+  let smoothMax = 0;
+  for (const v of spineSmooth) if (v > smoothMax) smoothMax = v;
+  if (smoothMax > 0) {
+    for (let i = 0; i < n; i++) {
+      spineSmooth[i] = Math.min(1, spineSmooth[i] / smoothMax);
+    }
   }
   stats.spineMax = max;
+
   const out = {
-    primary: tiers.primary, secondary: tiers.secondary, tertiary: tiers.tertiary,
-    spineMask: smooth, stats,
+    primary: tiers.primary, secondary: tiers.secondary,
+    tertiary: tiers.tertiary, draws, spineMask: spineSmooth, stats,
   };
   CACHE.set(patch, out);
   return out;

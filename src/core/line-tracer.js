@@ -55,9 +55,16 @@ function isCrestGradient(field, w, h, i, v) {
   return geAll && (ltAny || !earlierEq);
 }
 
+// Threshold mode (flow-accumulation fields): every pixel at or above the
+// threshold is crest — no local-max check. The accumulation field already
+// encodes the crest (divide channels), so the mask alone is the skeleton.
+function isCrestThreshold(field, w, h, i, v) {
+  return v >= 0; // threshold already applied by the caller's skip
+}
+
 // traceRidgeLines(field, width, height, mpp, opts) → Array<[{u, v, strength}]>
 // opts: { threshold = 0, minLengthM = 90, smoothPasses = 2, maxLines = 256,
-// crestMode = 'cross-ridge' | 'gradient' }.
+// crestMode = 'cross-ridge' | 'gradient' | 'threshold' }.
 // u/v are pixel-centre patch coords in (0,1); strength is the raw field value.
 // Polylines come back sorted longest-first, capped at maxLines.
 export function traceRidgeLines(field, width, height, mpp, opts = {}) {
@@ -68,7 +75,9 @@ export function traceRidgeLines(field, width, height, mpp, opts = {}) {
   const minLengthM = opts.minLengthM ?? 90;
   const smoothPasses = opts.smoothPasses ?? 2;
   const maxLines = opts.maxLines ?? 256;
-  const isCrest = opts.crestMode === 'gradient' ? isCrestGradient : isCrestCrossRidge;
+  const isCrest = opts.crestMode === 'gradient' ? isCrestGradient
+    : opts.crestMode === 'threshold' ? isCrestThreshold
+    : isCrestCrossRidge;
   const n = width * height;
 
   const crest = new Uint8Array(n);

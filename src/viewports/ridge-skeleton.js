@@ -18,6 +18,8 @@ const TIERS = [
 const CASING = 'rgba(9, 13, 26, 0.55)'; // subtle dark casing under every tier
 const CASING_W = 1.6;                   // extra casing width (canvas px)
 const LIFT = 2;                         // metres ASL above the rock: hugs
+// Valley/draw bottoms: subtle dashed translucent slate-blue, drawn first.
+const DRAWS = { color: '#7c93b5', width: 1.0, dash: [5, 4], alpha: 0.6 };
 
 export class RidgeSkeleton {
   // map: the MapLibre map; patch: TerrainPatch whose bounds give lon/lat and
@@ -76,30 +78,42 @@ export class RidgeSkeleton {
     const W = this.patch.width, H = this.patch.height;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+    // Valley/draw bottoms first: subtle dashed translucent slate-blue.
+    ctx.globalAlpha = this.opacity * DRAWS.alpha;
+    ctx.strokeStyle = DRAWS.color;
+    ctx.lineWidth = DRAWS.width;
+    ctx.setLineDash(DRAWS.dash);
+    for (const line of this.skeleton.draws) this._stroke(line, W, H, west, dlon, north, dlat);
+    ctx.setLineDash([]);
+    // Ridge tiers on top: tertiary first so primary lands on top.
     ctx.globalAlpha = this.opacity;
     for (const tier of TIERS) {
       for (const line of this.skeleton[tier.key]) {
-        // Project every vertex at exact ground elevation + LIFT metres ASL.
-        const pts = [];
-        for (const p of line) {
-          const x = p.u * W - 0.5, y = p.v * H - 0.5; // pixel-centre coords
-          const z = elevationAt(this.patch, x, y) + LIFT;
-          project3(this.map, this._w, this._h,
-            west + (x / (W - 1)) * dlon, north - (y / (H - 1)) * dlat, z, this._p);
-          pts.push(this._p[0], this._p[1]);
-        }
         // Dark casing first, then the tier colour on top.
-        for (let pass = 0; pass < 2; pass++) {
-          ctx.strokeStyle = pass === 0 ? CASING : tier.color;
-          ctx.lineWidth = pass === 0 ? tier.width + CASING_W : tier.width;
-          ctx.beginPath();
-          ctx.moveTo(pts[0], pts[1]);
-          for (let k = 2; k < pts.length; k += 2) ctx.lineTo(pts[k], pts[k + 1]);
-          ctx.stroke();
-        }
+        this._stroke(line, W, H, west, dlon, north, dlat, CASING, tier.width + CASING_W);
+        this._stroke(line, W, H, west, dlon, north, dlat, tier.color, tier.width);
       }
     }
     ctx.globalAlpha = 1;
+  }
+
+  // Project one polyline's vertices through the live camera at exact ground
+  // elevation + LIFT metres ASL and stroke it.
+  _stroke(line, W, H, west, dlon, north, dlat, color, width) {
+    const { ctx } = this;
+    if (color) ctx.strokeStyle = color;
+    if (width) ctx.lineWidth = width;
+    ctx.beginPath();
+    for (let k = 0; k < line.length; k++) {
+      const p = line[k];
+      const x = p.u * W - 0.5, y = p.v * H - 0.5; // pixel-centre coords
+      const z = elevationAt(this.patch, x, y) + LIFT;
+      project3(this.map, this._w, this._h,
+        west + (x / (W - 1)) * dlon, north - (y / (H - 1)) * dlat, z, this._p);
+      if (k === 0) ctx.moveTo(this._p[0], this._p[1]);
+      else ctx.lineTo(this._p[0], this._p[1]);
+    }
+    ctx.stroke();
   }
 
   destroy() {
