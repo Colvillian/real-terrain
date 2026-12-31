@@ -19,6 +19,7 @@ import { wireBasemapControls } from './hud/basemap.js';
 import { wireWashControls } from './hud/wash.js';
 import { wireDensity } from './hud/density.js';
 import { hud } from './hud/refs.js';
+import { getAloftField } from './core/aloft-wind.js';
 
 // Real mountain test box (Kettle Crest / NE WA). Easy to swap.
 export const DEFAULT_BOUNDS = { west: -118.42, south: 48.62, east: -118.32, north: 48.69 };
@@ -60,10 +61,10 @@ register({ id: 'thermal', run: thermalPlugin });
 register({ id: 'flow-zones', run: flowZonesPlugin });
 
 // --- Layer state: Shadows/Heat are mutually exclusive ground-wash modes;
-// Flow and Zones are independent visibility toggles. Zones shares the
+// Flow, Aloft and Zones are independent visibility toggles. Zones shares the
 // opacity slider with the washes. Defaults: Shadows On, Heat Off, Zones Off,
-// Flow On.
-const layers = { shadows: true, heat: false, flow: true, zones: false };
+// Flow and Aloft On (the aloft canopy rides the same Density slider).
+const layers = { shadows: true, heat: false, flow: true, aloft: true, zones: false };
 const activeWash = () => (layers.shadows ? 'shadows' : layers.heat ? 'thermal' : null);
 
 // --- Weather state (SI internally; HUD converts) -----------------------------
@@ -122,6 +123,9 @@ function render() {
   const ms = performance.now() - t0;
 
   viewport.setFlowField(field, patch.bounds);
+  // Aloft canopy: terrain layer is WeakMap-cached per patch, so a weather
+  // scrub only rebuilds the cheap velocity arrays.
+  viewport.setAloftField(getAloftField(patch, weather));
 
   const label = fmtSlot(Number(hud.time.value));
   hud.timeLabel.textContent = label;
@@ -172,6 +176,7 @@ wireWeather(hud, weather, { patch, getDate: buildDate, schedule });
 wireWashControls(hud, layers, {
   onWash: render,
   onFlow: (on) => viewport.setFlowVisible(on),
+  onAloft: (on) => viewport.setAloftVisible(on),
   onZones: render,
   onOpacity: () => {
     const wash = activeWash();
@@ -183,12 +188,15 @@ wireWashControls(hud, layers, {
 });
 
 // Flow density slider: 0.5×–2.0× of the 550-particle baseline, applied
-// instantly against the pre-allocated pool (src/hud/density.js).
+// instantly against the pre-allocated pool (src/hud/density.js). The aloft
+// canopy scales off the same slider against its own pre-allocated pool.
 wireDensity(hud, {
   onChange: (d) => {
     viewport.setFlowDensity(d);
+    viewport.setAloftDensity(d);
   },
 });
+viewport.setAloftVisible(layers.aloft);
 
 // Compact panel collapse: everything but the header row hides.
 hud.collapse.addEventListener('click', () => {

@@ -1,5 +1,6 @@
 import { ViewportAdapter } from './adapter.js';
 import { FlowSource, imageCoords } from './flow-source.js';
+import { AloftRibbons } from './aloft-ribbons.js';
 import { BasemapStack } from './basemap-stack.js';
 import { ContourLayer } from './contour-layer.js';
 
@@ -22,6 +23,8 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._basemaps = null;         // BasemapStack, created on style load
     this._ready = false;
     this._flowSource = null;    // FlowSource, created once the map exists
+    this._aloft = null;         // AloftRibbons, created on first setAloftField
+    this._aloftVisible = true;  // aloft defaults on, matching Flow
     this._hillshadeDir = null;  // sun-synced illumination direction (deg)
     this.map = new maplibregl.Map({
       container,
@@ -182,6 +185,25 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._flowSource.setDensity(density);
   }
 
+  // --- Aloft canopy streamers ------------------------------------------------
+  // True-3D ridge-to-ridge ribbons on a screen-space canvas above the map. The
+  // field is rebuilt per weather scrub in app.js; the renderer owns its own
+  // rAF loop and particle pool.
+  setAloftField(aloft) {
+    this._aloft = this._aloft ?? new AloftRibbons({ map: this.map, patch: this.patch });
+    this._aloft.setField(aloft);
+    this._aloft.setVisible(this._aloftVisible);
+  }
+
+  setAloftVisible(visible) {
+    this._aloftVisible = visible;
+    if (this._aloft) this._aloft.setVisible(visible);
+  }
+
+  setAloftDensity(density) {
+    if (this._aloft) this._aloft.setDensity(density);
+  }
+
   // Compass dial click: snap the camera back to true north.
   resetNorth() {
     this.map.easeTo({ bearing: 0, duration: 250 });
@@ -191,10 +213,12 @@ export class MapLibreAdapter extends ViewportAdapter {
   destroy() {
     this._flowSource?.destroy();
     this._flowSource?.remove();
+    this._aloft?.destroy();
     this.map.remove();
   }
 
   resize() {
     this.map.resize();
+    this._aloft?.resize();
   }
 }

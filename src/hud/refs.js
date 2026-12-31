@@ -13,6 +13,7 @@ export const hud = {
   heat: document.getElementById('hud-heat'),
   heatLegend: document.getElementById('hud-heat-legend'),
   flow: document.getElementById('hud-flow'),
+  aloft: document.getElementById('hud-aloft'),
 
   zones: document.getElementById('hud-zones'),
   opacityRow: document.getElementById('hud-opacity-row'),
