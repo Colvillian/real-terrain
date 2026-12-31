@@ -50,6 +50,7 @@ function respawn(pool, i, aloft) {
   const px = x * (aloft.width - 1), py = y * (aloft.height - 1);
   pool.z[i] = sampleBilinear(aloft.envelopeZ, aloft.width, aloft.height, px, py);
   pool.ground[i] = sampleBilinear(aloft.elevation, aloft.width, aloft.height, px, py);
+  if (pool.z[i] < pool.ground[i] + SKIM_LIFT) pool.z[i] = pool.ground[i] + SKIM_LIFT;
   pool.impact[i] = 0;
   pool.defX[i] = 0; pool.defY[i] = 0;
   pool.age[i] = 0;

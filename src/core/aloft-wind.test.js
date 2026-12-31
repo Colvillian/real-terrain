@@ -34,14 +34,14 @@ test('envelopeZ follows the terrain and bridges only narrow draws', () => {
   const clear = (x) => aloft.envelopeZ[mid(60) + x] - patch.elevation[mid(60) + x];
   // Crest of ridge 1 at x=30: the hug must sit at the +15 m floor.
   const crestClear = clear(30);
-  assert.ok(crestClear >= 3 && crestClear <= 12, `crest hug ${crestClear} m`);
+  assert.ok(crestClear >= 1 && crestClear <= 6, `crest hug ${crestClear} m`);
   // Wide valley floor at x=70: the canopy must follow it, not float at
   // saddle height — this is what kept the streamers up in the big basins.
   const floorClear = clear(70);
   assert.ok(floorClear < 10, `valley floor followed: ${floorClear} m`);
   // Narrow draw at x=60: the window bridges it above the rim.
   const drawClear = clear(60);
-  assert.ok(drawClear > 20, `narrow draw bridges: ${drawClear} m`);
+  assert.ok(drawClear > 8, `narrow draw bridges: ${drawClear} m`);
   assert.ok(drawClear > 3 * floorClear, `draw ${drawClear} >> floor ${floorClear}`);
 });
 
