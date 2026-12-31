@@ -34,6 +34,8 @@
     #hud input[type="range"] { flex: 1; min-width: 0; accent-color: #7f9cf5; }
     #hud .time-label { width: 38px; flex: none; text-align: right;
       font-family: ui-monospace, monospace; color: #cdd6ee; }
+    /* "165° S" needs a wider cell than the bare "08:00" time label. */
+    #hud #hud-windfrom-label { width: 46px; }
     #hud-readout {
       margin-top: 7px; padding-top: 6px;
       border-top: 1px solid rgba(140, 160, 210, 0.2);
@@ -56,8 +58,11 @@
     #hud .seg.compact button {
       padding: 2px 3px; font-size: 10px; letter-spacing: 0;
     }
-    #hud .pills { display: flex; gap: 6px; flex: 1; min-width: 0; }
-    #hud .pills .pill { flex: 1; text-align: center; }
+    #hud .pills {
+      display: grid; grid-template-columns: repeat(4, 1fr);
+      gap: 4px; flex: 1; min-width: 0;
+    }
+    #hud .pills .pill { text-align: center; padding: 2px 2px; }
     /* Collapse toggle: hides everything except the header row and the
        ribbon-colour legend, which must stay readable while the panel is
        collapsed (the [hidden] rule below still wins when no particle
