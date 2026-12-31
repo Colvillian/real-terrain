@@ -64,7 +64,7 @@ register({ id: 'flow-zones', run: flowZonesPlugin });
 // Flow, Aloft, Therm and Zones are independent visibility toggles. Zones shares
 // the opacity slider with the washes. Defaults: Shadows On, Heat Off, Zones Off,
 // Flow / Aloft / Therm On (Aloft and Therm scale off the Density slider).
-const layers = { shadows: true, heat: false, flow: true, aloft: true, env: true, therm: true, zones: false };
+const layers = { shadows: true, heat: false, flow: true, aloft: true, env: false, therm: true, zones: false };
 const activeWash = () => (layers.shadows ? 'shadows' : layers.heat ? 'thermal' : null);
 
 // --- Weather state (SI internally; HUD converts) -----------------------------
