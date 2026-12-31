@@ -168,7 +168,7 @@ this rule.
   wind; deep draw shelters more than upper draw; 180° wind reversal flips
   swirl handedness; V-canyon flow curves continuously with zero centerline
   jitter and a coherent 0.7 m/s floor creek.
-- `node --test src` must be 121/121 before pushing.
+- `node --test src` must be 151/151 before pushing.
 
 ## 9. Determinism rules for tests
 The pool is stateful, so any test that compares two fields exactly must
@@ -186,3 +186,23 @@ Terrarium z12 tiles over the bounds above, stitched at 512; date
 (the lift→re-hold cycle), `diag-bottom-wind.mjs` (ridge-vs-bottom wind and
 lee fraction). Run with `node tools/diag/<script>.mjs`; each resets the
 cold pool between solves so numbers are reproducible.
+
+## 11. Daytime ascent — the "easy road to the sky"
+Night is untouched: `bandK = 0` below −TWILIGHT_DEG gives exactly the
+night branch above (drainMs = katMs, floorBase = 0.25, ascent field all
+zero). Daytime adds:
+- **Diffuse sky radiation**: lit pixels add `0.20 · sin(sun.altitudeRad) ·
+  solarFactor` before the soft knee, so shaded-but-bright facets still read
+  warm. `sun.altitudeRad` falls back to `altitudeDeg · π/180` for hand-built
+  test suns.
+- **Daytime shade drainage**: shaded daytime pixels keep drive < 0 but run
+  at `SHADE_MS = 1.3` m/s (blended katMs → 1.3 across the twilight band)
+  with a minimal slope floor `SHADE_FLOOR = 0.02` — a gentle creep, not the
+  night's 0.25-floor drainage.
+- **Anabatic strength**: `THERMAL_COUPLING.ms = 2.2` (was 1.6).
+- **Ascent field** (`src/core/ascent-field.js`, pure, WeakMap-cached
+  `zBroad`): heated pixels bend upslope up to 28% toward
+  `+∇heatSmooth(~300 m) + ∇zBroad(~240 m)`; cool pixels (`coolWeight =
+  clamp01(1 − drive·1.4)`) get cross-creek suction (≤ 0.9 m/s at full
+  contrast) along `+∇heatSmooth`, scaled by thermScale. Night fast path:
+  `max(drive) ≤ 0` → exact zeros.
