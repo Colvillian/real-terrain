@@ -25,11 +25,12 @@ export class FlowSource {
     if (ready && this._pending) this._apply(this._pending);
   }
 
-  setField(field, bounds) {
+  setField(field, bounds, elevation) {
     this._canvas = this._canvas ?? new FlowCanvas({
+      map: this.map,
       onFrame: () => this._push(),
     });
-    this._canvas.setField(field);
+    this._canvas.setField(field, bounds, elevation);
     this._pending = { bounds };
     if (this._ready) this._apply(this._pending);
   }
@@ -77,6 +78,10 @@ export class FlowSource {
   // once at the 2.0× ceiling, so this never recreates sources or allocates.
   setDensity(density) {
     if (this._canvas) this._canvas.setDensity(density);
+  }
+
+  setPuffOpacity(opacity) {
+    if (this._canvas) this._canvas.setPuffOpacity(opacity);
   }
 
   destroy() {
