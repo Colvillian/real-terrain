@@ -44,7 +44,7 @@ test('rotor puffs fly a circular loop, zAgl 90 deg out of phase', () => {
   let i = 0;
   while (!p.alive[i]) i++;
   const zs = [], hs = [];
-  for (let s = 0; s < 100 && p.age[i] < p.life[i]; s++) {
+  for (let s = 0; s < 240 && p.age[i] < p.life[i]; s++) {
     stepPuffs(p, e, 0.05, { activeCount: 1 });
     zs.push(p.zAgl[i]);
     hs.push(Math.hypot(p.x[i] - p.spawnX[i], p.y[i] - p.spawnY[i]) * W * MPP);

@@ -5,11 +5,12 @@
 // above the rock and parallax under pitch. Each puff draws as 3–5 soft
 // radial-gradient lobes from two pre-rendered sprites. The palette follows
 // the active basemap theme: light grounds (topo/relief) get darker dusty
-// smoky-slate / amber-umber wisps at 0.16–0.42 alpha; dark grounds (hybrid/
-// sat/lidar) keep pale chalk / silver-mist at 0.14–0.36. Soft radii are
-// world metres (rotor ~30 m, parting ~20 m) converted to px per frame, so
-// they scale gently with zoom. Owned by FlowCanvas: stepped and drawn on
-// the flow rAF, visible whenever Flow is on, scaled by Density + Opacity.
+// smoky-slate / amber-umber wisps at 0.26–0.62 alpha; dark grounds (hybrid/
+// sat/lidar) keep pale chalk / silver-mist at 0.24–0.56. Soft radii are
+// world metres (rotor ~47 m, parting ~31 m) converted to px per frame with
+// a 46 px floor, so they scale gently with zoom and stay readable out wide.
+// Owned by FlowCanvas: stepped and drawn on the flow rAF, visible whenever
+// Flow is on, scaled by Density + Opacity.
 
 import { createPuffPool, stepPuffs, PUFF_BASE, PUFF_CAP } from '../core/turbulence-puffs.js';
 import { project3 } from './proj3.js';
@@ -18,12 +19,12 @@ const SEED = 20261015;
 const DEG = Math.PI / 180;
 const PALETTES = {
   // Light basemaps: dusty smoky-slate / warm amber-umber, readable on cream.
-  light: { warm: '122, 92, 62', cool: '84, 92, 104', rotor: [0.22, 0.42], parting: [0.16, 0.34] },
+  light: { warm: '122, 92, 62', cool: '84, 92, 104', rotor: [0.36, 0.62], parting: [0.26, 0.50] },
   // Dark basemaps: dusty warm chalk / pale silver-mist, boosted to read.
-  dark: { warm: '222, 205, 186', cool: '198, 208, 218', rotor: [0.18, 0.36], parting: [0.14, 0.30] },
+  dark: { warm: '222, 205, 186', cool: '198, 208, 218', rotor: [0.30, 0.56], parting: [0.24, 0.44] },
 };
-const ROTOR_D_M = 60, PARTING_D_M = 40;  // soft puff diameters in metres
-const ROTOR_RAD_M = 10, PARTING_RAD_M = 7; // lobe offsets in metres
+const ROTOR_D_M = 140, PARTING_D_M = 90;  // soft puff diameters in metres
+const ROTOR_RAD_M = 22, PARTING_RAD_M = 15; // lobe offsets in metres
 
 function makeSprite(rgb) {
   const c = document.createElement('canvas');
@@ -143,7 +144,7 @@ export class TurbulencePuffs {
       if (alpha <= 0.004) continue;
       const sprite = this.sprites[pool.type[i]];
       const lobes = 3 + ((i + ((pool.phase[i] * 10) | 0)) % 3); // 3–5 wisps
-      const base = Math.max(14, Math.min(120,
+      const base = Math.max(46, Math.min(260,
         (rotor ? ROTOR_D_M : PARTING_D_M) * pxM));
       const radM = (rotor ? ROTOR_RAD_M : PARTING_RAD_M) * pxM;
       for (let k = 0; k < lobes; k++) {

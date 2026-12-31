@@ -9,16 +9,16 @@
 //
 // Rotor puff: a tight rolling pocket over the collision — a breaking-wave
 // arc, zAgl 12 → 44 m with a narrow 6.5 m horizontal swing along the roll
-// axis, dz 90° out of phase. Life 2.5–4.5 s.
+// axis, dz 90° out of phase. Life 5–9 s.
 // Parting puff: orbits at zAgl 4–14 m on a 15–35 m radius that expands
-// gently, drifting outward along the split side. Life 3.5–5.5 s.
+// gently, drifting outward along the split side. Life 7–11 s.
 
 export const PUFF_BASE = 200;          // active eddies at 1.0× density
 export const PUFF_CAP = PUFF_BASE * 2; // pool allocated once at the 2.0× ceiling
 export const PUFF_SPAWN_MIN = 0.25;    // map value above which a cell can spawn
 
-const ROTOR_LIFE_LO = 2.5, ROTOR_LIFE_HI = 4.5;   // s
-const PARTING_LIFE_LO = 3.5, PARTING_LIFE_HI = 5.5;
+const ROTOR_LIFE_LO = 5, ROTOR_LIFE_HI = 9;   // s (doubled for readability)
+const PARTING_LIFE_LO = 7, PARTING_LIFE_HI = 11;
 const ROTOR_Z0 = 12, ROTOR_AMP = 16;  // zAgl 12 m base, +32 m over the loop
 const ROTOR_R = 6.5;                  // m: tight horizontal swing on the roll axis
 const PARTING_Z0 = 4, PARTING_ZSPAN = 10;   // zAgl 4–14 m
