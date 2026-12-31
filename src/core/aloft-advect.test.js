@@ -13,7 +13,7 @@ function canyonPatch() {
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       const r1 = 300 * Math.exp(-(((x - 30) / 8) ** 2));
-      const r2 = 350 * Math.exp(-(((x - 90) / 6) ** 2));
+      const r2 = 350 * Math.exp(-(((x - 100) / 6) ** 2));
       elev[y * W + x] = 300 + r1 + r2;
     }
   }
@@ -45,23 +45,30 @@ test('pool allocates the flat 3D state arrays at the ceiling', () => {
   assert.ok(ALOFT_BASE > 0.25 * 550 && ALOFT_BASE < 0.35 * 550, 'baseline ~30% of ground');
 });
 
-test('particles leaving the upwind ridge keep high clearance across the valley', () => {
+test('particles leaving the upwind ridge follow the valley without tunneling', () => {
   const patch = canyonPatch();
   const { aloft, pool } = run(patch, EAST, 300);
   // Sample every particle position each step: valley band x in [0.42, 0.58].
-  let valleySamples = 0, minClear = Infinity;
+  // The first steps after a ridge exit are a legitimate settle transient, so
+  // the follow-terrain contract is measured at the p90, not the max.
+  const clears = [];
+  let minClear = Infinity;
   const p2 = createAloftPool(64, 7);
   for (let s = 0; s < 300; s++) {
     stepAloft(p2, aloft, 0.25, { speedScale: 60, trailEvery: 4 });
     for (let i = 0; i < 64; i++) {
       if (p2.x[i] >= 0.42 && p2.x[i] <= 0.58) {
-        valleySamples++;
-        minClear = Math.min(minClear, p2.z[i] - p2.ground[i]);
+        const c = p2.z[i] - p2.ground[i];
+        minClear = Math.min(minClear, c);
+        clears.push(c);
       }
     }
   }
-  assert.ok(valleySamples > 20, `particles crossed the valley: ${valleySamples} samples`);
-  assert.ok(minClear > 15, `never dips into the hole: min clearance ${minClear} m`);
+  assert.ok(clears.length > 20, `particles crossed the valley: ${clears.length} samples`);
+  clears.sort((a, b) => a - b);
+  const p90 = clears[Math.floor(clears.length * 0.9)];
+  assert.ok(minClear >= 3, `never tunnels underground: min clearance ${minClear} m`);
+  assert.ok(p90 < 60, `valley floor followed, not floated: p90 clearance ${p90} m`);
   assert.ok(pool.z[0] >= 0, 'pool state intact');
 });
 

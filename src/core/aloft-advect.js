@@ -24,8 +24,8 @@ export const ALOFT_TRAIL = 5;   // ring depth — sleeker than ground TRAIL = 3
 export const ALOFT_BASE = 175;  // ~30% of the 550 ground baseline at 1.0x
 export const ALOFT_CAP = ALOFT_BASE * 2; // pool allocated once at 2.0x ceiling
 
-const SETTLE_RATE = 0.35;      // 1/s: slow relax of z toward envelopeZ
-const LEE_SETTLE = 0.25;       // extra settle rate when moving off high ground
+const SETTLE_RATE = 3.0;       // 1/s: z tracks envelopeZ so the hug follows terrain
+const LEE_SETTLE = 1.5;        // extra settle rate when moving off high ground
 const COLLIDE_CLEAR = 50;      // m: clearance where wall collision begins
 const IMPACT_DOT = 0.12;       // head-on threshold: dot(v, uphill)
 const IMPACT_RISE = 5.0;       // 1/s: impact approach rate while colliding

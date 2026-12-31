@@ -71,11 +71,11 @@ const patch = stitchTilesToPatch(decoded, BOUNDS, 512);
 const MPH = 0.44704;
 
 // Valley cells: elevation below the 5th percentile of VALID cells — the deep
-// creek floor and draws where the canopy must bridge. The 400 m envelope
-// window only bridges valleys narrower than itself; the flat valley-margin
-// terraces just above the floor legitimately hug ~15 m, so the census
-// targets the floor proper. Terrarium stitching leaves -32768 no-data
-// sentinels at the patch edges, so they must not drag the percentile down.
+// creek floor and draws. The 120 m envelope window follows the floor there
+// (only gaps narrower than the window bridge above their rim), so the census
+// targets the floor proper: clearance must stay small but never sink into
+// the rock. Terrarium stitching leaves -32768 no-data sentinels at the patch
+// edges, so they must not drag the percentile down.
 const valid = [];
 for (const v of patch.elevation) if (v > -30000) valid.push(v);
 valid.sort((a, b) => a - b);
@@ -92,10 +92,14 @@ function scene(label, hour, mph) {
     precipMmHr: 0, tempC: 12, dewpointC: 5,
   };
   const aloft = getAloftField(patch, weather);
-  // Envelope bridging over the valley floor.
-  let envMin = Infinity;
+  // Envelope following over the valley floor.
+  let envMin = Infinity, envMax = -Infinity;
   for (let i = 0; i < aloft.envelopeZ.length; i++) {
-    if (mask[i]) envMin = Math.min(envMin, aloft.envelopeZ[i] - patch.elevation[i]);
+    if (mask[i]) {
+      const c = aloft.envelopeZ[i] - patch.elevation[i];
+      envMin = Math.min(envMin, c);
+      envMax = Math.max(envMax, c);
+    }
   }
   const pool = createAloftPool(ALOFT_BASE, 17);
   const valleyClear = [];
@@ -126,12 +130,14 @@ function scene(label, hour, mph) {
   const vcP5 = valleyClear.length ? valleyClear[Math.floor(valleyClear.length * 0.05)] : 0;
   const vcP50 = valleyClear.length ? valleyClear[Math.floor(valleyClear.length * 0.5)] : 0;
   console.log(`--- ${label}`);
-  console.log(`envelope : valley-floor bridging min ${envMin.toFixed(0)} m AGL (floor < ${p5.toFixed(0)} m)`);
+  console.log(`envelope : valley-floor follow min ${envMin.toFixed(1)} / max ${envMax.toFixed(1)} m AGL (floor < ${p5.toFixed(0)} m)`);
   console.log(`particles: ${samples} samples  valley clearance min ${vcMin.toFixed(0)}  p5 ${vcP5.toFixed(0)}  p50 ${vcP50.toFixed(0)} m`);
   console.log(`          max impact ${maxImpact.toFixed(2)}  max turn ${(maxTurn * 180 / Math.PI).toFixed(1)}°`);
   if (mph > 0) {
-    assert.ok(envMin > 15, `valley envelope bridges ${envMin.toFixed(0)} m > 15 m`);
-    assert.ok(vcP5 > 25, `valley streamers ride ${vcP5.toFixed(0)} m > 25 m AGL (p5; the ${vcMin.toFixed(0)} m min is the impact skim)`);
+    assert.ok(envMin > 2, `valley envelope stays off the rock: ${envMin.toFixed(1)} m > 2 m`);
+    assert.ok(envMax < 40, `valley envelope follows the floor: ${envMax.toFixed(1)} m < 40 m`);
+    assert.ok(vcP5 > 3, `valley streamers ride ${vcP5.toFixed(0)} m > 3 m AGL (p5)`);
+    assert.ok(vcP5 < 40, `valley streamers follow the floor: ${vcP5.toFixed(0)} m < 40 m (p5)`);
     assert.ok(maxTurn > 0.087, `streamlines curve: max turn ${(maxTurn * 180 / Math.PI).toFixed(1)}° > 5°`);
     assert.ok(maxImpact > 0.35, `wall impact ${maxImpact.toFixed(2)} > 0.35`);
   } else {

@@ -5,16 +5,18 @@ import { makeTerrainPatch } from './terrain.js';
 
 // Synthetic two-ridge canyon: ridge — deep valley — opposing ridge wall.
 // 121x121 at mpp 10 (1.2 km box). Ridge 1 at x=30 (broad, sigma 8 px),
-// opposing wall ridge 2 at x=90 (narrow + steep, sigma 6 px) so the smoothed
-// canopy dips close to the wall and collisions register strongly.
+// opposing wall ridge 2 at x=100 (narrow + steep, sigma 6 px) so the smoothed
+// canopy dips close to the wall and collisions register strongly. A narrow
+// 20 m draw at x=60 tests the bridge; the wide floor between tests follow.
 const W = 121, H = 121, MPP = 10;
 function canyonPatch() {
   const elev = new Float32Array(W * H);
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       const r1 = 300 * Math.exp(-(((x - 30) / 8) ** 2));
-      const r2 = 350 * Math.exp(-(((x - 90) / 6) ** 2));
-      elev[y * W + x] = 300 + r1 + r2;
+      const r2 = 350 * Math.exp(-(((x - 100) / 6) ** 2));
+      const draw = 100 * Math.exp(-(((x - 60) / 2) ** 2));
+      elev[y * W + x] = 300 + r1 + r2 - draw;
     }
   }
   return makeTerrainPatch({
@@ -25,17 +27,22 @@ function canyonPatch() {
 
 const EAST = { windSpeedMs: 4, windFromDeg: 270 }; // blows east (+vx)
 
-test('envelopeZ bridges the canyon well above the creek floor', () => {
+test('envelopeZ follows the terrain and bridges only narrow draws', () => {
   const patch = canyonPatch();
   const aloft = getAloftField(patch, EAST);
   const mid = (y) => y * W;
-  // Valley floor at x=60: clearance must be huge (bridged canopy).
-  const valleyClear = aloft.envelopeZ[mid(60) + 60] - patch.elevation[mid(60) + 60];
+  const clear = (x) => aloft.envelopeZ[mid(60) + x] - patch.elevation[mid(60) + x];
   // Crest of ridge 1 at x=30: the hug must sit at the +15 m floor.
-  const crestClear = aloft.envelopeZ[mid(60) + 30] - patch.elevation[mid(60) + 30];
-  assert.ok(valleyClear > 15, `valley bridges: ${valleyClear} m`);
-  assert.ok(valleyClear > 3 * crestClear, `valley ${valleyClear} >> crest ${crestClear}`);
+  const crestClear = clear(30);
   assert.ok(crestClear >= 3 && crestClear <= 12, `crest hug ${crestClear} m`);
+  // Wide valley floor at x=70: the canopy must follow it, not float at
+  // saddle height — this is what kept the streamers up in the big basins.
+  const floorClear = clear(70);
+  assert.ok(floorClear < 10, `valley floor followed: ${floorClear} m`);
+  // Narrow draw at x=60: the window bridges it above the rim.
+  const drawClear = clear(60);
+  assert.ok(drawClear > 20, `narrow draw bridges: ${drawClear} m`);
+  assert.ok(drawClear > 3 * floorClear, `draw ${drawClear} >> floor ${floorClear}`);
 });
 
 test('synoptic aloft velocity follows the met convention with the 1.12x gain', () => {
