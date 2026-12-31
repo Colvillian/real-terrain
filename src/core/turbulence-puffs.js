@@ -59,7 +59,8 @@ export function createPuffPool(count, seed = 1) {
 }
 
 // Rebuild the spawn CDF: every pixel whose rotor or parting map exceeds
-// PUFF_SPAWN_MIN contributes one entry weighted by its (winning) value.
+// PUFF_SPAWN_MIN contributes one entry weighted by sqrt of its (winning)
+// value, so moderate sites keep a fair spawn share.
 function rebuildCdf(pool, env) {
   const { rotor, parting, width, height } = env;
   const n = width * height;
@@ -76,7 +77,10 @@ function rebuildCdf(pool, env) {
   }
   const cw = new Float32Array(m);
   let acc = 0;
-  for (let k = 0; k < m; k++) { acc += wArr[k]; cw[k] = acc; }
+  // Sqrt-weighted CDF: spawn share grows sub-linearly with intensity, so
+  // moderate collision/seam sites keep a fair share instead of being
+  // starved by the strongest cluster. Raw value still drives opacity.
+  for (let k = 0; k < m; k++) { acc += Math.sqrt(wArr[k]); cw[k] = acc; }
   pool._cdfW = cw; pool._cdfX = xArr; pool._cdfY = yArr;
   pool._cdfT = tArr; pool._cdfN = m; pool._cdfTotal = acc;
   pool._field = env;
