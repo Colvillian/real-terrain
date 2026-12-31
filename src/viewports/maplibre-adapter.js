@@ -1,6 +1,7 @@
 import { ViewportAdapter } from './adapter.js';
 import { FlowSource, imageCoords } from './flow-source.js';
 import { AloftRibbons } from './aloft-ribbons.js';
+import { EnvDebug } from './env-debug.js';
 import { ThermalPlumes } from './thermal-plumes.js';
 import { BasemapStack } from './basemap-stack.js';
 import { ContourLayer } from './contour-layer.js';
@@ -28,6 +29,8 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._aloftVisible = true;  // aloft defaults on, matching Flow
     this._plume = null;         // ThermalPlumes, created on first setThermalField
     this._plumeVisible = true;  // thermals default on, matching Flow
+    this._envDebug = null;      // EnvDebug, created on first setEnvDebugVisible
+    this._envDebugVisible = true; // green envelope lines default on
     this._hillshadeDir = null;  // sun-synced illumination direction (deg)
     this.map = new maplibregl.Map({
       container,
@@ -203,6 +206,22 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._aloft.setVisible(this._aloftVisible);
     // Plume columns shear into the same ridge-line envelope the canopy rides.
     this._plume?.setAloft(aloft);
+    if (this._envDebugVisible) this._setEnvDebug(true);
+  }
+
+  // --- Envelope debug lines ---------------------------------------------
+  // Green mesh of the ridge-line envelope the wind rides (white: the ground
+  // beneath). Debug aid for inspecting hug/bridge behaviour; deferred until
+  // the aloft renderer exists.
+  setEnvDebugVisible(visible) {
+    this._envDebugVisible = visible;
+    if (this._aloft) this._setEnvDebug(visible);
+  }
+
+  _setEnvDebug(visible) {
+    this._envDebug = this._envDebug ?? new EnvDebug({ map: this.map, patch: this.patch });
+    this._envDebug.setField(this._aloft.field);
+    this._envDebug.setVisible(visible);
   }
 
   setAloftVisible(visible) {
@@ -243,6 +262,7 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._flowSource?.destroy();
     this._flowSource?.remove();
     this._aloft?.destroy();
+    this._envDebug?.destroy();
     this._plume?.destroy();
     this.map.remove();
   }
@@ -250,6 +270,7 @@ export class MapLibreAdapter extends ViewportAdapter {
   resize() {
     this.map.resize();
     this._aloft?.resize();
+    this._envDebug?.resize();
     this._plume?.resize();
   }
 }

@@ -64,7 +64,7 @@ register({ id: 'flow-zones', run: flowZonesPlugin });
 // Flow, Aloft, Therm and Zones are independent visibility toggles. Zones shares
 // the opacity slider with the washes. Defaults: Shadows On, Heat Off, Zones Off,
 // Flow / Aloft / Therm On (Aloft and Therm scale off the Density slider).
-const layers = { shadows: true, heat: false, flow: true, aloft: true, therm: true, zones: false };
+const layers = { shadows: true, heat: false, flow: true, aloft: true, env: true, therm: true, zones: false };
 const activeWash = () => (layers.shadows ? 'shadows' : layers.heat ? 'thermal' : null);
 
 // --- Weather state (SI internally; HUD converts) -----------------------------
@@ -179,6 +179,7 @@ wireWashControls(hud, layers, {
   onWash: render,
   onFlow: (on) => viewport.setFlowVisible(on),
   onAloft: (on) => viewport.setAloftVisible(on),
+  onEnv: (on) => viewport.setEnvDebugVisible(on),
   onTherm: (on) => viewport.setThermalVisible(on),
   onZones: render,
   onOpacity: () => {
@@ -202,6 +203,7 @@ wireDensity(hud, {
   },
 });
 viewport.setAloftVisible(layers.aloft);
+viewport.setEnvDebugVisible(layers.env);
 viewport.setThermalVisible(layers.therm);
 
 // Compact panel collapse: everything but the header row hides.
