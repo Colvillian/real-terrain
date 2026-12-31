@@ -3,7 +3,7 @@
 // Node-testable. O(W·H).
 //
 // Reads the component split the solver exposes (thermVx/thermVy thermal flow,
-// synVx/synVy synoptic+swirl flow) plus vx/vy/speed, and returns five
+// synVx/synVy synoptic+swirl flow) plus vx/vy/speed, and returns seven
 // normalized 0..1 Float32Array maps:
 //   clash        opposing thermal vs synoptic flow: the geometric mean
 //                sqrt(|vT|·|vS|) of the two component magnitudes, smooth-gated
@@ -16,6 +16,13 @@
 //   convergence  negative divergence (∂vx/∂x + ∂vy/∂y), lightly smoothed and
 //                soft-gated by local speed so dead calm reads exactly 0.
 //   separation   positive divergence, same treatment.
+//   rotor        collision stall: sumMag = |vT| + |vS|, netMag = |vNet|;
+//                stall = (sumMag − netMag)/sumMag where sumMag > 0.35, else 0.
+//                Combined with clash + convergence: zero where the streams
+//                are aligned (net = sum) or absent (one current empty).
+//   parting      split seams: positive divergence weighted by
+//                1 − clamp01(netMag / 1.8) — fast coherent flow does not
+//                split; zero on uniform slopes (divergence ~ 0).
 // Plus summary stats for the HUD and diag scripts.
 
 import { boxMean } from './grid-filters.js';
@@ -25,6 +32,8 @@ const CLASH_GATE_HI = 1.4;   // m/s: gate fully open above this
 const SHEAR_FULL = 0.10;     // 1/s: shear magnitude at full intensity
 const DIV_FULL = 0.08;       // 1/s: divergence magnitude at full intensity
 const SPEED_GATE = 0.5;      // m/s: local speed that fully unlocks conv/sep
+const ROTOR_SUM_MIN = 0.35;  // m/s: |vT| + |vS| below which stall reads 0
+const PARTING_NET = 1.8;     // m/s: net speed where the split weight dies
 export const TURB_SMOOTH_RADIUS = 1; // px: boxMean radius for the turbulence map
 export const TURB_WOBBLE = 0.35;     // turbulence level where particle wobble starts
 
@@ -54,6 +63,7 @@ export function computeFlowDiagnostics(field) {
   const turbRaw = new Float32Array(n);
   const convRaw = new Float32Array(n);
   const sepRaw = new Float32Array(n);
+  const stall = new Float32Array(n);
   const inv2mpp = 1 / (2 * mpp);
 
   for (let y = 0; y < height; y++) {
@@ -71,6 +81,12 @@ export function computeFlowDiagnostics(field) {
       }
       const gm = Math.sqrt(tMag * sMag);
       clash[i] = smoothstep((gm - CLASH_GATE_LO) / (CLASH_GATE_HI - CLASH_GATE_LO)) * angle;
+
+      // Collision stall: how much of the combined stream energy cancels in
+      // the net flow. Aligned or single-stream pixels stall to exactly 0.
+      const netMag = Math.hypot(vx[i], vy[i]);
+      const sumMag = tMag + sMag;
+      stall[i] = sumMag > ROTOR_SUM_MIN ? clamp01((sumMag - netMag) / sumMag) : 0;
 
       // Shear & divergence: central differences, edges clamped one-sided.
       const xm = x > 0 ? i - 1 : i, xp = x < width - 1 ? i + 1 : i;
@@ -92,18 +108,25 @@ export function computeFlowDiagnostics(field) {
   const sepS = boxMean(sepRaw, width, height, TURB_SMOOTH_RADIUS);
   const convergence = new Float32Array(n);
   const separation = new Float32Array(n);
+  const rotor = new Float32Array(n);
+  const parting = new Float32Array(n);
   let turbAbove = 0;
   for (let i = 0; i < n; i++) {
     const gate = smoothstep(speed[i] / SPEED_GATE);
     convergence[i] = convS[i] * gate;
     separation[i] = sepS[i] * gate;
+    // Rotor: stall combined with opposed angle + compression; parting:
+    // split divergence damped by fast coherent net flow.
+    rotor[i] = stall[i] * clamp01(clash[i] + convS[i]);
+    parting[i] = sepS[i] * (1 - clamp01(speed[i] / PARTING_NET));
     if (turbulence[i] > TURB_WOBBLE) turbAbove++;
   }
 
   const c = meanMax(clash), s = meanMax(shear), t = meanMax(turbulence);
   const cv = meanMax(convergence), sp = meanMax(separation);
+  const ro = meanMax(rotor), pa = meanMax(parting);
   return {
-    width, height, clash, shear, turbulence, convergence, separation,
+    width, height, clash, shear, turbulence, convergence, separation, rotor, parting,
     stats: {
       meanClash: c.mean, maxClash: c.max,
       meanShear: s.mean, maxShear: s.max,
@@ -111,6 +134,8 @@ export function computeFlowDiagnostics(field) {
       turbulentPct: n ? (turbAbove / n) * 100 : 0,
       meanConvergence: cv.mean, maxConvergence: cv.max,
       meanSeparation: sp.mean, maxSeparation: sp.max,
+      meanRotor: ro.mean, maxRotor: ro.max,
+      meanParting: pa.mean, maxParting: pa.max,
     },
   };
 }
