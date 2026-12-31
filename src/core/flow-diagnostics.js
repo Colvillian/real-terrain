@@ -49,6 +49,15 @@ const smoothstep = (k) => {
   return c * c * (3 - 2 * c);
 };
 
+// boxMean's four-corner Float64 SAT cancels to a tiny residual on an
+// all-zero window beside a strong region, so a smoothed map can read
+// -1e-13 where the contract says 0..1. Snap the smoothed intermediates
+// back into range; products of [0,1] values stay in [0,1].
+const clampMap = (m) => {
+  for (let i = 0; i < m.length; i++) m[i] = clamp01(m[i]);
+  return m;
+};
+
 // Direction opposition between pixel i and neighbour j's net flows, 0..1.
 function seamOpp(i, j, vx, vy, vm) {
   const dot = (vx[i] * vx[j] + vy[i] * vy[j]) / (vm * (Math.hypot(vx[j], vy[j]) || 1));
@@ -115,9 +124,9 @@ export function computeFlowDiagnostics(field) {
     }
   }
 
-  const turbulence = boxMean(turbRaw, width, height, TURB_SMOOTH_RADIUS);
-  const convS = boxMean(convRaw, width, height, TURB_SMOOTH_RADIUS);
-  const sepS = boxMean(sepRaw, width, height, TURB_SMOOTH_RADIUS);
+  const turbulence = clampMap(boxMean(turbRaw, width, height, TURB_SMOOTH_RADIUS));
+  const convS = clampMap(boxMean(convRaw, width, height, TURB_SMOOTH_RADIUS));
+  const sepS = clampMap(boxMean(sepRaw, width, height, TURB_SMOOTH_RADIUS));
   const convergence = new Float32Array(n);
   const separation = new Float32Array(n);
   const rotor = new Float32Array(n);

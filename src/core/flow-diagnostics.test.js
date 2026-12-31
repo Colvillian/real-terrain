@@ -162,3 +162,34 @@ test('maps are 0..1 Float32Arrays and stats agree with the maps', () => {
   assert.ok(d.stats.meanClash >= 0 && d.stats.maxClash <= 1);
   assert.ok(d.stats.meanSeparation >= 0 && d.stats.maxSeparation <= 1);
 });
+
+test('smoothed maps stay in 0..1 beside strong regions (SAT residual clamped)', () => {
+  // 128x128 converging flow into a central seam with inexact seam values
+  // (0.53 -> convRaw 0.6625): the Float64 SAT corners run to ~10^2, and
+  // empty windows beside the seam cancel to tiny residuals. The smoothed
+  // maps must snap back into the 0..1 contract everywhere.
+  const W2 = 128, H2 = 128, n2 = W2 * H2;
+  const vx = new Float32Array(n2), vy = new Float32Array(n2);
+  const thermVx = new Float32Array(n2), thermVy = new Float32Array(n2);
+  const synVx = new Float32Array(n2), synVy = new Float32Array(n2);
+  const speed = new Float32Array(n2);
+  for (let y = 0; y < H2; y++) {
+    for (let x = 0; x < W2; x++) {
+      const i = y * W2 + x;
+      vx[i] = x < W2 / 2 ? 0.53 : -0.53;
+      thermVx[i] = vx[i];
+      speed[i] = 2;
+    }
+  }
+  const d = computeFlowDiagnostics({
+    width: W2, height: H2, metersPerPixel: 10,
+    vx, vy, speed, thermVx, thermVy, synVx, synVy,
+    thermalDrive: new Float32Array(n2),
+  });
+  for (const k of ['turbulence', 'convergence', 'separation', 'rotor', 'parting']) {
+    for (let i = 0; i < n2; i++) {
+      assert.ok(d[k][i] >= 0, `${k} negative @${i}: ${d[k][i]}`);
+      assert.ok(d[k][i] <= 1, `${k} above 1 @${i}: ${d[k][i]}`);
+    }
+  }
+});
