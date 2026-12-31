@@ -20,7 +20,7 @@ const HEAD_W = 1.5, TAIL_W = 0.25;    // ribbon width under head / hairline tip
 const HEAD_A = 0.82, TAIL_A = 0.02;   // head alpha / transparent tip alpha
 const HEAD_R = 1.7;                   // round head dot radius (canvas px)
 const HALO = 'rgba(9, 13, 26, 0.30)'; // faint dark casing along the tail
-const SHADOW_CLEAR = 25, SHADOW_A = 0.26; // wisp above this clearance / alpha
+const SHADOW_CLEAR = 8, SHADOW_A = 0.26; // wisp above this clearance / alpha
 const FLARE_AT = 0.25;                // impact where the magenta flare starts
 
 export class AloftRibbons {

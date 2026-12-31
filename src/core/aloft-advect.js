@@ -126,6 +126,9 @@ export function stepAloft(pool, aloft, dtSec, opts = {}) {
 
     // Head-on wall impact: clearance tight AND heading into rising terrain.
     pool.ground[i] = sampleBilinear(aloft.elevation, width, height, px, py);
+    // Rock floor: settle lag must never tunnel into a hillside the streamer
+    // steps into mid-wall — the 50 ft hug leaves no headroom to absorb it.
+    if (pool.z[i] < pool.ground[i] + SKIM_LIFT) pool.z[i] = pool.ground[i] + SKIM_LIFT;
     const clearance = pool.z[i] - pool.ground[i];
     const headOn = sp > 1e-9 ? (vx * upx + vy * upy) / sp : 0;
     let curlX = 0, curlY = 0;
@@ -147,8 +150,6 @@ export function stepAloft(pool, aloft, dtSec, opts = {}) {
         curlX = -ty * pool.impact[i] * CURL_AMP * osc;
         curlY = tx * pool.impact[i] * CURL_AMP * osc;
       }
-      // Skim/climb the wall: never tunnel underground.
-      pool.z[i] = Math.max(pool.z[i], pool.ground[i] + SKIM_LIFT);
     } else {
       pool.impact[i] *= decay;
     }

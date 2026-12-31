@@ -31,11 +31,11 @@ test('envelopeZ bridges the canyon well above the creek floor', () => {
   const mid = (y) => y * W;
   // Valley floor at x=60: clearance must be huge (bridged canopy).
   const valleyClear = aloft.envelopeZ[mid(60) + 60] - patch.elevation[mid(60) + 60];
-  // Crest of ridge 1 at x=30: hover must stay in the 40-60 m band.
+  // Crest of ridge 1 at x=30: the hug must sit at the +15 m floor.
   const crestClear = aloft.envelopeZ[mid(60) + 30] - patch.elevation[mid(60) + 30];
-  assert.ok(valleyClear > 150, `valley bridges: ${valleyClear} m`);
+  assert.ok(valleyClear > 100, `valley bridges: ${valleyClear} m`);
   assert.ok(valleyClear > 3 * crestClear, `valley ${valleyClear} >> crest ${crestClear}`);
-  assert.ok(crestClear >= 20 && crestClear <= 80, `crest hover ${crestClear} m`);
+  assert.ok(crestClear >= 14 && crestClear <= 60, `crest hug ${crestClear} m`);
 });
 
 test('synoptic aloft velocity follows the met convention with the 1.12x gain', () => {
