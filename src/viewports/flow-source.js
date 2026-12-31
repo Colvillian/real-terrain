@@ -3,7 +3,7 @@
 // pushed through the image-source updateImage() path (canvas sources stall).
 // Owns the source/layer creation, the per-frame push gate, and the
 // visibility/density delegates. Extracted from maplibre-adapter.js so the
-// adapter stays small and the aloft layer can sit beside it.
+// adapter stays small.
 
 import { FlowCanvas } from './flow-canvas.js';
 
