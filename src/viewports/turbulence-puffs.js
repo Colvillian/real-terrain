@@ -8,9 +8,9 @@
 // theme-aware: warm-meets-cold collisions (rotors) render magenta — deep
 // 192,40,168 on light grounds, bright 240,76,224 on dark; separating/parting
 // air renders blue — deep 32,116,224 on light, bright 88,196,255 on dark —
-// at raised 0.40–0.70 alpha so the clouds read bold. Soft spans are world
-// metres (rotor ~150 m, parting ~105 m) converted to px per frame with a
-// 44/34 px floor, so they scale gently with zoom and stay readable out wide.
+// at raised 0.52–0.85 alpha so the clouds read bold. Soft spans are world
+// metres (rotor ~200 m, parting ~140 m) converted to px per frame with a
+// 60/46 px floor, so they scale gently with zoom and stay readable out wide.
 // Owned by FlowCanvas: stepped and drawn on the flow rAF, visible whenever
 // Flow is on, scaled by Density + Opacity.
 
@@ -23,16 +23,16 @@ const PALETTES = {
   // Light basemaps (topo/relief): deep magenta rotors, deep blue partings.
   light: {
     rotor: '192, 40, 168', parting: '32, 116, 224',
-    rotorA: [0.50, 0.70], partingA: [0.44, 0.64],
+    rotorA: [0.62, 0.85], partingA: [0.55, 0.80],
   },
   // Dark basemaps (hybrid/sat/lidar): bright magenta, bright cyan-blue.
   dark: {
     rotor: '240, 76, 224', parting: '88, 196, 255',
-    rotorA: [0.46, 0.66], partingA: [0.40, 0.60],
+    rotorA: [0.58, 0.82], partingA: [0.52, 0.78],
   },
 };
-const ROTOR_SPAN_M = 150, PARTING_SPAN_M = 105;    // soft blob spans in metres
-const ROTOR_FLOOR_PX = 44, PARTING_FLOOR_PX = 34;  // px floors at wide zoom
+const ROTOR_SPAN_M = 200, PARTING_SPAN_M = 140;    // soft blob spans in metres
+const ROTOR_FLOOR_PX = 60, PARTING_FLOOR_PX = 46;  // px floors at wide zoom
 const SPRITE_PX = 96;                              // round feathered blob
 
 function makeBlobSprite(rgb) {
@@ -169,7 +169,7 @@ export class TurbulencePuffs {
       for (let k = 0; k < lobes; k++) {
         const mid = (lobes - 1) / 2;
         const off = (k - mid) * base * 0.34;
-        const s = base * (0.66 + 0.12 * Math.sin(pool.phase[i] * 3 + k * 2.1));
+        const s = base * (0.80 + 0.15 * Math.sin(pool.phase[i] * 3 + k * 2.1));
         ctx.globalAlpha = a0 * (0.75 + 0.25 * (1 - k / lobes));
         ctx.drawImage(sprite,
           sx + ca * off - s / 2, sy + sa * off - s / 2, s, s);
