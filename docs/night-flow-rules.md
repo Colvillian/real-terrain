@@ -168,7 +168,13 @@ this rule.
   wind; deep draw shelters more than upper draw; 180° wind reversal flips
   swirl handedness; V-canyon flow curves continuously with zero centerline
   jitter and a coherent 0.7 m/s floor creek.
-- `node --test src` must be 151/151 before pushing.
+- `node --test src` must be 165/165 before pushing.
+- Daytime suite (Commit 5): `wind-shadow.test.js` (ridge shields lee <25%,
+  crest exposed, 180° flip), `ascent-field.test.js` (cool-side suction toward
+  heat, night exact zeros), `turbulence-puffs.test.js` (zero weight → zero
+  puffs, circular rotor loop, parting orbit), and the `wind-field.test.js`
+  north-face split (sunlit upslope / shaded drain + cross-creek suction /
+  rotor + deceleration under opposing wind).
 
 ## 9. Determinism rules for tests
 The pool is stateful, so any test that compares two fields exactly must
