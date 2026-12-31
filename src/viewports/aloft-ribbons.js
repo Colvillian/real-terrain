@@ -24,8 +24,7 @@ const SHADOW_CLEAR = 0.5, SHADOW_A = 0.26; // wisp above this clearance / alpha
 const FLARE_AT = 0.25;                // impact where the magenta flare starts
 
 export class AloftRibbons {
-  // map: the MapLibre map (canvas is appended to its container); patch:
-  // TerrainPatch — its bounds convert normalized particle coords to lon/lat.
+  // map: the MapLibre map; patch: TerrainPatch whose bounds give lon/lat.
   constructor({ map, patch }) {
     this.map = map;
     const [sw, , ne] = patch.bounds; // SW and NE corners
@@ -49,10 +48,7 @@ export class AloftRibbons {
     this._sy = new Float32Array(ALOFT_TRAIL + 2);
     this._p = new Float32Array(2);                 // _proj() scratch
     this._tick = this._tick.bind(this);
-    this._onVisibility = () => {
-      if (document.hidden) this._stop();
-      else this._maybeStart();
-    };
+    this._onVisibility = () => { if (document.hidden) this._stop(); else this._maybeStart(); };
     document.addEventListener('visibilitychange', this._onVisibility);
   }
 
@@ -138,9 +134,12 @@ export class AloftRibbons {
     const n = readAloftTrail(pool, i, pts);
     if (n === 0) return;
     const west = this._west, dlon = this._dlon, north = this._north, dlat = this._dlat;
+    // Project the whole ribbon at the head's altitude: a stored tail z would
+    // hang at ridge height after a descent and read as a floating dash.
+    const z = pool.z[i];
     for (let k = 0; k < n; k++) {
       const j = n - 1 - k; // newest-first
-      this._proj(west + pts[j * 3] * dlon, north - pts[j * 3 + 1] * dlat, pts[j * 3 + 2], this._p);
+      this._proj(west + pts[j * 3] * dlon, north - pts[j * 3 + 1] * dlat, z, this._p);
       sx[k] = this._p[0]; sy[k] = this._p[1];
     }
     this._proj(west + pool.x[i] * dlon, north - pool.y[i] * dlat, pool.z[i], this._p);
