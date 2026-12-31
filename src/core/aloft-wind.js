@@ -1,13 +1,15 @@
 // src/core/aloft-wind.js — ridge-to-ridge aloft wind field. Pure math only:
 // no DOM, no MapLibre, no window. Node-testable.
 //
-// The wind rides a ridge-line envelope that hugs the rock and bridges holes:
+// The wind rides a ridge-line envelope that hugs the rock and bridges
+// ridge-to-ridge:
 //  1. envelopeZ (m ASL): the ridge-line surface the streamers ride. Over a
-//     crest or a broad plateau the ground sits at (or above) the local mean,
-//     so the envelope is a few metres above the rock. Over a depression the
-//     ground falls below the local mean and the envelope lifts to the bridging
-//     rim height, so a streamer arcs hole-to-hole and never plunges into a
-//     basin and pops back out. Light smoothing keeps the surface continuous.
+//     crest or a broad plateau the rim depth is ~0, so the envelope is a few
+//     metres above the rock. Where the ground sits below the surrounding rim
+//     (valley, draw, concave flank) the envelope lifts to the rim height, so
+//     a streamer arcs ridge-to-ridge across the whole span instead of
+//     plunging into the basin and popping back out. Light smoothing keeps it
+//     continuous.
 //  2. avx/avy (m/s): the ambient wind in the met [-sin(from), +cos(from)]
 //     convention, ~1.12x aloft exposure, faded to exactly 0 below 0.4 m/s.
 //     Where the smoothed macro gradient rises into the flow a tangential wrap
@@ -20,10 +22,9 @@ import { slidingMinMax, boxMean } from './grid-filters.js';
 import { resolveWeather } from './wind-field.js';
 
 const DEG = Math.PI / 180;
-const ENVELOPE_RADIUS_M = 220;  // rim window: bridges holes up to ~440 m
-const ENVELOPE_MEAN_M = 120;    // local-mean window that marks depressions
+const ENVELOPE_RADIUS_M = 400;  // rim window: bridges valley-to-ridge spans
 const ENVELOPE_SMOOTH_M = 40;   // light smoothing keeps the ridge line continuous
-const DEPTH_K_M = 30;           // depression depth for a full bridge lift
+const DEPTH_K_M = 20;           // depression depth for a full bridge lift
 const MIN_CLEAR_AGL = 3;        // m the envelope never sinks below the rock
 const HOVER_AGL = 4;            // m the wind rides above the ridge-line surface
 const MACRO_RADIUS_M = 220;     // macro-gradient smoothing radius
@@ -42,21 +43,20 @@ function buildTerrainLayer(patch) {
   const n = width * height;
   const rEnv = Math.max(1, Math.round(ENVELOPE_RADIUS_M / mpp));
   const { max: rim } = slidingMinMax(elevation, width, height, rEnv);
-  const rMean = Math.max(1, Math.round(ENVELOPE_MEAN_M / mpp));
-  const mean = boxMean(elevation, width, height, rMean);
   const rSm = Math.max(1, Math.round(ENVELOPE_SMOOTH_M / mpp));
-  // Ridge-line surface that hugs the rock everywhere except over real
-  // depressions. The local mean marks a depression (ground below the local
-  // mean); there the envelope lifts to the bridging rim so a streamer arcs
-  // hole-to-hole instead of diving. Over crests and broad plateaus the
-  // depression is ~0, the lift is ~0, and the wind rides a few metres above
-  // the rock instead of floating on the local max.
+  // Ridge-line surface that hugs the rock on crests and plateaus and bridges
+  // ridge-to-ridge everywhere else. The signal is rim depth: how far the
+  // ground sits below the surrounding ridge tops within the rim window. A
+  // crest or plateau has depth ~0, so the wind rides a few metres above the
+  // rock; a valley floor, draw or concave flank has large depth and the
+  // envelope lifts to the rim height, so streamers arc ridge-to-ridge across
+  // the whole span instead of diving into the basin between humps.
   const lift = new Float32Array(n);
   const surface = new Float32Array(n);
   for (let i = 0; i < n; i++) {
-    const depression = mean[i] - elevation[i];
-    const k = smoothstep(depression / DEPTH_K_M);
-    lift[i] = k * Math.max(0, rim[i] - elevation[i]);
+    const depth = Math.max(0, rim[i] - elevation[i]);
+    const k = smoothstep(depth / DEPTH_K_M);
+    lift[i] = k * depth;
     surface[i] = elevation[i] + HOVER_AGL + lift[i];
   }
   const envelopeZ = boxMean(surface, width, height, rSm);

@@ -7,7 +7,7 @@ import { makeTerrainPatch } from './terrain.js';
 // 121x121 at mpp 10 (1.2 km box). Ridge 1 at x=30 (broad, sigma 8 px),
 // opposing wall ridge 2 at x=100 (narrow + steep, sigma 6 px) so the smoothed
 // canopy dips close to the wall and collisions register strongly. A narrow
-// 20 m draw at x=60 tests the bridge; the wide floor between tests follow.
+// 20 m draw at x=60 and the wide floor between the ridges test the bridge.
 const W = 121, H = 121, MPP = 10;
 function canyonPatch() {
   const elev = new Float32Array(W * H);
@@ -36,16 +36,17 @@ test('envelopeZ rides the ridge line and stays up over holes', () => {
   // (within ~50 ft of the ridge line, the user contract).
   const crestClear = clear(30);
   assert.ok(crestClear >= 2 && crestClear <= 5, `crest ride ${crestClear} m`);
-  // Narrow draw at x=60 (20 m wide): the 220 m window bridges it, so the
-  // envelope stays UP at rim height — the wind never falls into the draw.
+  // Narrow draw at x=60 (20 m wide): the 600 m rim window bridges it to the
+  // rim height — the wind never falls into the draw.
   const drawClear = clear(60);
-  assert.ok(drawClear > 30, `draw bridged: ${drawClear} m`);
-  // Wide valley floor (x 63-69): the envelope descends toward the floor but
-  // keeps the smoothing lift — it follows, it does not float at saddle height.
+  assert.ok(drawClear > 300, `draw bridged to rim: ${drawClear} m`);
+  // Wide valley floor (x 63-69): ridge-to-ridge bridging — the envelope
+  // stays UP at (near) saddle height across the whole span instead of
+  // following the floor down between the ridges.
   let floorMin = Infinity;
   for (let x = 63; x <= 69; x++) floorMin = Math.min(floorMin, clear(x));
-  assert.ok(floorMin < 80, `wide valley followed: min clearance ${floorMin} m`);
-  assert.ok(drawClear > 3 * floorMin, `draw ${drawClear} >> floor ${floorMin}`);
+  assert.ok(floorMin > 200, `wide valley bridged: min clearance ${floorMin} m`);
+  assert.ok(floorMin < drawClear, `deeper draw lifts higher: ${floorMin} < ${drawClear}`);
   // No dive-and-pop: the ridge-line surface is continuous — no adjacent
   // column jumps more than 50 m (the old HUG pull-down snapped ~100 m).
   let maxDelta = 0;
