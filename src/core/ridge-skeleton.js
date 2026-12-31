@@ -4,9 +4,10 @@
 // the exact ridge divides — continuous, branching, zero sideways contour
 // hooks. Three accumulation tiers (primary spines, secondary fingers,
 // tertiary sub-fingers) plus the valley/draw bottoms from the same helper on
-// the plain DEM, plus a log-scaled smoothed spine mask that downstream seam
-// math reads instead of hardcoding turbulence locations. WeakMap-cached per
-// patch. Pure math: no DOM, no MapLibre, no window. Node-testable.
+// the plain DEM, plus smoothed continuous masks for physics: spineMask (ridge
+// continuity), drawMask (valley/draw-bottom continuity), drainageArea (log-
+// scaled upstream watershed weight). WeakMap-cached per (patch, opts). Pure
+// math: no DOM, no MapLibre, no window. Node-testable.
 
 import { boxMean } from './grid-filters.js';
 import { traceRidgeLines } from './line-tracer.js';
@@ -16,15 +17,19 @@ const CACHE = new WeakMap();
 
 // Tier ladder. areaM2: accumulation threshold in square metres (divided by
 // mpp² so the same physical catchment size selects the same pixels at any
-// resolution); minLengthM: stray-fragment prune.
+// resolution); minLengthM: stray-fragment prune. Gold primary owns the main
+// mountain spines; cyan secondary lights up the branching finger ridges
+// (short spurs included); coral tertiary catches the smaller sub-fingers.
 const TIERS = [
   { key: 'primary', areaM2: 60000, minLengthM: 220 },
-  { key: 'secondary', areaM2: 20000, minLengthM: 130 },
-  { key: 'tertiary', areaM2: 8000, minLengthM: 80 },
+  { key: 'secondary', areaM2: 12000, minLengthM: 120 },
+  { key: 'tertiary', areaM2: 8000, minLengthM: 70 },
 ];
 const DRAW_AREA_M2 = 15000;   // valley/draw bottoms: creek & side-draw axes
 const PRE_SMOOTH_M = 40;      // boxMean radius (metres) killing 15 m pixel jitter
 const SPINE_SMOOTH_M = 45;    // light ~45 m smoothing of the spine mask
+const DRAW_SMOOTH_M = 45;     // ~45 m smoothing of the draw-bottom mask
+const DRAIN_SMOOTH_M = 30;    // light ~30 m smoothing of the watershed field
 const SUPPRESS_RAD = 2;       // px dilation: lower tiers never re-trace on top
 
 // Rasterize traced polylines back to crest pixels (for tier suppression).
@@ -60,20 +65,49 @@ function dilate(mask, width, height, rad) {
   return out;
 }
 
-// getRidgeSkeleton(patch) → { primary, secondary, tertiary, draws,
-// spineMask, stats }. Runs once per TerrainPatch (WeakMap cache) and returns
-// the identical object on every later call, so seam math and the renderer
-// share one solve.
-export function getRidgeSkeleton(patch) {
-  const hit = CACHE.get(patch);
+// Log-scale a field over pixels meeting `floor`, boxMean-smooth it, and
+// normalize into 0..1 (pixels below the floor read 0). Shared by the three
+// continuous masks so smoothing/normalization never drifts between them.
+function logSmoothNormalize(src, width, height, floor, radiusPx) {
+  const raw = new Float32Array(src.length);
+  for (let i = 0; i < src.length; i++) {
+    if (src[i] >= floor) raw[i] = Math.log(src[i]);
+  }
+  const out = boxMean(raw, width, height, radiusPx);
+  let max = 0;
+  for (const v of out) if (v > max) max = v;
+  if (max > 0) {
+    for (let i = 0; i < out.length; i++) out[i] = Math.min(1, out[i] / max);
+  }
+  return out;
+}
+
+// getRidgeSkeleton(patch, opts?) → { primary, secondary, tertiary, draws,
+// spineMask, drawMask, drainageArea, stats }. Runs once per (patch, opts)
+// pair (WeakMap cache) and returns the identical object on every later call,
+// so seam math and the renderer share one solve. opts overrides the tuned
+// defaults — every field optional: preSmoothM, spineSmoothM,
+// drawSmoothM, drainSmoothM, tiers [{areaM2, minLengthM}], drawAreaM2,
+// drawMinLengthM, spineFloorM2. Used by the viewer with no opts; the
+// playground page sweeps them live.
+export function getRidgeSkeleton(patch, opts = {}) {
+  const sig = JSON.stringify(opts);
+  let byOpts = CACHE.get(patch);
+  if (!byOpts) { byOpts = new Map(); CACHE.set(patch, byOpts); }
+  const hit = byOpts.get(sig);
   if (hit) return hit;
   const { elevation: elev, width, height, metersPerPixel: mpp } = patch;
   const n = width * height;
+  const preSmoothM = opts.preSmoothM ?? PRE_SMOOTH_M;
+  const tiers = opts.tiers ?? TIERS;
+  const drawAreaM2 = opts.drawAreaM2 ?? DRAW_AREA_M2;
+  const drawMinLengthM = opts.drawMinLengthM ?? 120;
+  const spineFloorM2 = opts.spineFloorM2 ?? tiers[tiers.length - 1].areaM2;
 
   // 1. Pre-smooth the DEM (~40 m boxMean) so 15 m pixel jitter and road cuts
   //    can't seed spurious drainage paths.
   const smooth = boxMean(elev, width, height,
-    Math.max(1, Math.round(PRE_SMOOTH_M / mpp)));
+    Math.max(1, Math.round(preSmoothM / mpp)));
 
   // 2. D8 flow accumulation on the inverted DEM: channels are the ridge
   //    divides. Pixels above an area threshold chain into polylines; each
@@ -83,10 +117,10 @@ export function getRidgeSkeleton(patch) {
   const acc = d8FlowAccumulation(inv, width, height);
   const cellM2 = mpp * mpp;
 
-  const tiers = {};
+  const tiersOut = {};
   const stats = {};
   let suppress = new Uint8Array(n);
-  for (const tier of TIERS) {
+  for (const tier of tiers) {
     const th = tier.areaM2 / cellM2;
     const work = new Float32Array(acc);
     for (let i = 0; i < n; i++) {
@@ -96,7 +130,7 @@ export function getRidgeSkeleton(patch) {
       threshold: th, minLengthM: tier.minLengthM, smoothPasses: 2,
       crestMode: 'threshold',
     });
-    tiers[tier.key] = lines;
+    tiersOut[tier.key] = lines;
     stats[tier.key] = lines.length;
     const fresh = linesToMask(lines, width, height);
     for (let i = 0; i < n; i++) fresh[i] |= suppress[i];
@@ -106,39 +140,52 @@ export function getRidgeSkeleton(patch) {
   // 3. Valley/draw bottoms: the same D8 helper on the plain DEM.
   const accDraw = d8FlowAccumulation(smooth, width, height);
   const draws = traceRidgeLines(accDraw, width, height, mpp, {
-    threshold: DRAW_AREA_M2 / cellM2, minLengthM: 120, smoothPasses: 2,
-    crestMode: 'threshold',
+    threshold: drawAreaM2 / cellM2, minLengthM: drawMinLengthM,
+    smoothPasses: 2, crestMode: 'threshold',
   });
   stats.draws = draws.length;
 
-  // 4. spineMask: log-scaled ridge accumulation over the tertiary divide
-  //    threshold (only genuine ridge channels contribute), smoothed ~45 m,
-  //    normalized into 0..1. Off-ridge pixels read 0, so the seam boost stays
-  //    a ridge ribbon rather than a whole-patch wash.
-  const spineFloor = TIERS[TIERS.length - 1].areaM2 / cellM2;
-  const spine = new Float32Array(n);
-  let max = 0;
+  // 4. Continuous masks for physics solvers — smoothed, 0..1, never 1-px
+  //    rails. spineMask: log-scaled ridge accumulation over the spine floor
+  //    (off-ridge pixels read 0, so the seam boost stays a ridge ribbon).
+  //    drawMask: the same over the plain-DEM accumulation — valley/draw-
+  //    bottom continuity for drainage and cold-air math.
+  const spineFloor = spineFloorM2 / cellM2;
+  let spineRawMax = 0;
   for (let i = 0; i < n; i++) {
     if (acc[i] >= spineFloor) {
-      spine[i] = Math.log(acc[i]);
-      if (spine[i] > max) max = spine[i];
+      const v = Math.log(acc[i]);
+      if (v > spineRawMax) spineRawMax = v;
     }
   }
-  const spineSmooth = boxMean(spine, width, height,
-    Math.max(1, Math.round(SPINE_SMOOTH_M / mpp)));
-  let smoothMax = 0;
-  for (const v of spineSmooth) if (v > smoothMax) smoothMax = v;
-  if (smoothMax > 0) {
+  stats.spineMax = spineRawMax;
+  const spineMask = logSmoothNormalize(acc, width, height, spineFloor,
+    Math.max(1, Math.round((opts.spineSmoothM ?? SPINE_SMOOTH_M) / mpp)));
+  const drawMask = logSmoothNormalize(accDraw, width, height, 2,
+    Math.max(1, Math.round((opts.drawSmoothM ?? DRAW_SMOOTH_M) / mpp)));
+
+  // 5. drainageArea: log1p-scaled upstream watershed area in m², lightly
+  //    smoothed, normalized 0..1 — major creeks carry more watershed weight
+  //    than tiny side dimples. Pixels that collect no flow read 0.
+  const drain = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    if (accDraw[i] >= 2) drain[i] = Math.log1p(accDraw[i] * cellM2);
+  }
+  const drainageArea = boxMean(drain, width, height,
+    Math.max(1, Math.round((opts.drainSmoothM ?? DRAIN_SMOOTH_M) / mpp)));
+  let drainSmoothMax = 0;
+  for (const v of drainageArea) if (v > drainSmoothMax) drainSmoothMax = v;
+  if (drainSmoothMax > 0) {
     for (let i = 0; i < n; i++) {
-      spineSmooth[i] = Math.min(1, spineSmooth[i] / smoothMax);
+      drainageArea[i] = Math.min(1, drainageArea[i] / drainSmoothMax);
     }
   }
-  stats.spineMax = max;
 
   const out = {
-    primary: tiers.primary, secondary: tiers.secondary,
-    tertiary: tiers.tertiary, draws, spineMask: spineSmooth, stats,
+    primary: tiersOut.primary, secondary: tiersOut.secondary,
+    tertiary: tiersOut.tertiary, draws, spineMask, drawMask, drainageArea,
+    stats,
   };
-  CACHE.set(patch, out);
+  byOpts.set(sig, out);
   return out;
 }

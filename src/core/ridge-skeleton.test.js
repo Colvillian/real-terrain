@@ -1,58 +1,173 @@
-// src/core/ridge-skeleton.test.js — pure-math checks for getRidgeSkeleton.
+// src/core/ridge-skeleton.test.js — pure-math checks for getRidgeSkeleton:
+// tier ladder on adversarial landforms, masks, resolution invariance, cache.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeTerrainPatch } from './terrain.js';
 import { getRidgeSkeleton } from './ridge-skeleton.js';
 
-// Wide enough that the crest column accumulates real drainage area (each row
-// drains into the spine), so the flow-accumulation tiers have something to bit
-// on. A 64-wide patch only accumulates ~45 px per crest pixel — too little for
-// the primary threshold.
-const W = 512, H = 128, MPP = 15;
-const CREST = 256;
 const BOUNDS = [[-118.5, 48.6], [-118.4, 48.6], [-118.4, 48.62], [-118.5, 48.62]];
+const mk = (w, h, mpp, elev) =>
+  makeTerrainPatch({ bounds: BOUNDS, width: w, height: h, metersPerPixel: mpp, elevation: elev });
 
-// Gaussian N–S ridge through the centre column rising 140 m off a 400 m plain.
-function ridgePatch() {
-  const elev = new Float32Array(W * H).fill(400);
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const d = x - CREST;
-      elev[y * W + x] += 140 * Math.exp(-(d * d) / (2 * 6 * 6));
+// Gaussian N–S ridge at physical column xPhys, σ sigmaM, plus a broad
+// pedestal so the crest catchment clears the spine floor at any resolution.
+const ridgePatch = (w, h, mpp, xPhys = 3840, sigmaM = 90) => {
+  const elev = new Float32Array(w * h).fill(400);
+  const sig = sigmaM / mpp, ped = 420 / mpp, cx = xPhys / mpp;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const d = x - cx;
+      elev[y * w + x] += 140 * Math.exp(-(d * d) / (2 * sig * sig)) +
+        55 * Math.exp(-(d * d) / (2 * ped * ped));
     }
-  }
-  return makeTerrainPatch({
-    bounds: BOUNDS, width: W, height: H, metersPerPixel: MPP, elevation: elev,
-  });
-}
+  return mk(w, h, mpp, elev);
+};
 
-test('N–S ridge yields primary spines and a live spineMask over the crest', () => {
-  const sk = getRidgeSkeleton(ridgePatch());
+// Point-segment distance (Y-fork arms).
+const segDist = (px, py, ax, ay, bx, by) => {
+  const dx = bx - ax, dy = by - ay;
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(px - ax - t * dx, py - ay - t * dy);
+};
+
+// Sloping Y-forked ridge: trunk up the centre, two short arms branching
+// NW/NE; ramp 0.7→1.0 south. σ=88 m arms keep fork ends primary, fingers secondary.
+const yForkPatch = () => {
+  const W = 512, H = 128;
+  const elev = new Float32Array(W * H).fill(400);
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const d = Math.min(
+        segDist(x, y, 256, 127, 256, 64),
+        segDist(x, y, 256, 64, 200, 30),
+        segDist(x, y, 256, 64, 312, 30));
+      elev[y * W + x] += 140 * (0.7 + 0.3 * y / H) * Math.exp(-(d * d) / 68.9);
+    }
+  return mk(W, H, 15, elev);
+};
+
+// Sloping V-canyon: floor at x = W/2 dropping 280→160 m N→S, straight walls
+// to the 400 m plain at |dx| = 2700 m (physical, so both scales match).
+const canyonPatch = (W, H, mpp) => {
+  const elev = new Float32Array(W * H).fill(400);
+  const wallPx = 2700 / mpp;
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const floor = 280 - 120 * y / (H - 1);
+      const wall = Math.min(1, Math.abs(x - W / 2) / wallPx);
+      elev[y * W + x] = floor + (400 - floor) * wall;
+    }
+  return mk(W, H, mpp, elev);
+};
+
+// Physical-metre position of the hottest pixel in a mask row.
+const peakX = (mask, w, h, mpp) => {
+  const row = Math.floor(h / 2) * w;
+  let best = -1, bestX = 0;
+  for (let x = 0; x < w; x++) {
+    const v = mask[row + x];
+    if (v > best) { best = v; bestX = x; }
+  }
+  return { xM: bestX * mpp, v: best };
+};
+
+test('Y-fork: primary bisects the trunk, secondary takes the arms, border clean', () => {
+  const sk = getRidgeSkeleton(yForkPatch());
   assert.ok(sk.primary.length >= 1, 'no primary spine traced');
-  // spineMask: hot along the crest column, dead in the valley.
-  const crest = sk.spineMask[64 * W + CREST];
-  const valley = sk.spineMask[64 * W + 4];
-  assert.ok(crest > 0.5, `crest spineMask too low: ${crest}`);
-  assert.equal(valley, 0);
+  const trunk = sk.primary.find((l) => l.filter((p) =>
+    Math.abs(p.u * 512 - 256) <= 6 && p.v * 128 > 70).length >= 20);
+  assert.ok(trunk, 'no primary line bisects the main spine');
+  const arm = sk.secondary.find((l) => l.filter((p) => {
+    const y = p.v * 128, x = p.u * 512;
+    return y > 32 && y < 62 && Math.abs(x - (256 - 1.647 * (64 - y))) <= 9;
+  }).length >= 10);
+  assert.ok(arm, 'no secondary line takes the branching finger');
+  for (const tier of ['primary', 'secondary', 'tertiary', 'draws'])
+    for (const l of sk[tier])
+      for (const p of l) {
+        const x = p.u * 512, y = p.v * 128;
+        assert.ok(x >= 3 && x <= 509 && y >= 3 && y <= 125,
+          `${tier} line escapes the 4-px border at (${x.toFixed(1)}, ${y.toFixed(1)})`);
+      }
 });
 
-test('flat plain yields zero polylines in all tiers and an all-zero spineMask', () => {
-  const elev = new Float32Array(W * H).fill(777);
-  const patch = makeTerrainPatch({
-    bounds: BOUNDS, width: W, height: H, metersPerPixel: MPP, elevation: elev,
+test('V-canyon: draws + drawMask bisect the floor, drainageArea rises downstream', () => {
+  const sk = getRidgeSkeleton(canyonPatch(512, 128, 15));
+  assert.ok(sk.draws.length >= 1, 'no draw traced');
+  // The wall fans converge on the floor, so the bisecting line is the long
+  // one whose points cover the floor's rows within ±8 px of the axis.
+  const floorLine = sk.draws.find((l) => {
+    const ys = l.map((p) => p.v * 128);
+    const minY = Math.min(...ys), maxY = Math.max(...ys);
+    if (maxY - minY < 76) return false;
+    const rows = new Set();
+    for (const p of l)
+      if (Math.abs(p.u * 512 - 256) <= 8) rows.add(Math.round(p.v * 128));
+    let cov = 0;
+    for (let y = Math.ceil(minY); y <= Math.floor(maxY); y++)
+      if (rows.has(y)) cov++;
+    return cov / (maxY - minY) >= 0.7;
   });
-  const sk = getRidgeSkeleton(patch);
-  assert.equal(sk.primary.length, 0);
-  assert.equal(sk.secondary.length, 0);
-  assert.equal(sk.tertiary.length, 0);
-  assert.equal(sk.draws.length, 0);
+  assert.ok(floorLine, 'no draw line bisects the canyon floor');
+  const peak = peakX(sk.drawMask, 512, 128, 15);
+  assert.ok(Math.abs(peak.xM - 3840) <= 60 && peak.v > 0.5,
+    `drawMask peak off-floor: ${peak.xM} m, v=${peak.v}`);
+  let prev = sk.drainageArea[20 * 512 + 256];
+  const first = prev;
+  for (let y = 28; y < 116; y += 8) {
+    const v = sk.drainageArea[y * 512 + 256];
+    assert.ok(v >= prev - 1e-6, `drainageArea dips downstream at y=${y}: ${v} < ${prev}`);
+    prev = v;
+  }
+  assert.ok(prev > first + 0.1 && prev > 0.5,
+    `mouth watershed not dominant: ${first} → ${prev}`);
+});
+
+test('resolution invariance: 15 m/px and 5 m/px align crest and floor', () => {
+  // Same physical ridge (x=3840 m, σ=90 m) and canyon at both scales: the
+  // area thresholds are physical m², so crest/floor positions must agree
+  // (tie-break jitter aside, within a few coarse pixels of the true axis).
+  const c15 = peakX(getRidgeSkeleton(ridgePatch(512, 128, 15)).spineMask, 512, 128, 15);
+  const c5 = peakX(getRidgeSkeleton(ridgePatch(1536, 384, 5)).spineMask, 1536, 384, 5);
+  assert.ok(Math.abs(c15.xM - c5.xM) <= 15, `crest disagrees: ${c15.xM} vs ${c5.xM} m`);
+  assert.ok(Math.abs(c15.xM - 3840) <= 60 && Math.abs(c5.xM - 3840) <= 60,
+    `crest drift off the physical axis: ${c15.xM} m / ${c5.xM} m`);
+  const f15 = peakX(getRidgeSkeleton(canyonPatch(512, 128, 15)).drawMask, 512, 128, 15);
+  const f5 = peakX(getRidgeSkeleton(canyonPatch(1536, 384, 5)).drawMask, 1536, 384, 5);
+  assert.ok(Math.abs(f15.xM - f5.xM) <= 30, `floor drift: ${f15.xM} m vs ${f5.xM} m`);
+});
+
+test('flat plain: zero polylines in all tiers, zero spineMask and drawMask', () => {
+  const sk = getRidgeSkeleton(mk(512, 128, 15, new Float32Array(512 * 128).fill(777)));
+  for (const t of ['primary', 'secondary', 'tertiary', 'draws'])
+    assert.equal(sk[t].length, 0);
   for (const v of sk.spineMask) assert.equal(v, 0);
+  for (const v of sk.drawMask) assert.equal(v, 0);
+  for (const v of sk.drainageArea) assert.equal(v, 0);
 });
 
 test('WeakMap cache returns the identical object for the same patch', () => {
-  const a = ridgePatch();
-  const b = ridgePatch();
+  const a = ridgePatch(512, 128, 15);
+  const b = ridgePatch(512, 128, 15);
   assert.notEqual(a, b); // two distinct patches, identical content
   assert.equal(getRidgeSkeleton(a), getRidgeSkeleton(a));
   assert.notEqual(getRidgeSkeleton(a), getRidgeSkeleton(b));
 });
+
+test('opts override the tuned defaults and are cached per (patch, opts)', () => {
+  const patch = ridgePatch(512, 128, 15);
+  const base = getRidgeSkeleton(patch);
+  // A primary threshold above the crest's whole catchment empties the tier.
+  const strictOpts = {
+    tiers: [{ key: 'primary', areaM2: 5e6, minLengthM: 220 },
+      { key: 'secondary', areaM2: 2e6, minLengthM: 130 },
+      { key: 'tertiary', areaM2: 8e5, minLengthM: 80 }],
+  };
+  const strict = getRidgeSkeleton(patch, strictOpts);
+  assert.equal(strict.primary.length, 0);
+  assert.ok(base.primary.length >= 1);
+  // Identical opts return the cached object; different opts a fresh solve.
+  assert.equal(getRidgeSkeleton(patch, strictOpts), strict);
+  assert.notEqual(strict, base);
+});
+
