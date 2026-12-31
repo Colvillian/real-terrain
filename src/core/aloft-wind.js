@@ -4,11 +4,12 @@
 // The wind rides a ridge-line envelope that hugs the rock and bridges
 // valley-to-ridge:
 //  1. envelopeZ (m ASL): the ridge-line surface the streamers ride. Crests,
-//     plateaus and flanks rise to the rock within a few metres; where higher
-//     ground exists on BOTH sides within the 350 m one-sided windows (the
-//     signature of a crossed valley) the envelope lifts to the bounding ridge
-//     height, so a streamer arcs ridge-to-ridge across the span and still
-//     strikes the opposite wall. Light smoothing keeps it continuous.
+//     plateaus and flanks rise to the rock within a few metres. The bridge
+//     lifts only where a point is the low of its neighbourhood (both 400 m
+//     one-sided means above it) AND higher ground exists on BOTH sides within
+//     the 350 m one-sided windows — the signature of a crossed valley — and
+//     the lift is capped at 50 m so a bridged valley never projects into the
+//     sky above the near ridge. Light smoothing keeps it continuous.
 //  2. avx/avy (m/s): the ambient wind in the met [-sin(from), +cos(from)]
 //     convention, ~1.12x aloft exposure, faded to exactly 0 below 0.4 m/s.
 //     Where the smoothed macro gradient rises into the flow a tangential wrap
@@ -23,6 +24,9 @@ import { resolveWeather } from './wind-field.js';
 const DEG = Math.PI / 180;
 const ENVELOPE_RADIUS_M = 400;  // rim window: bounding ridge tops to bridge to
 const ENVELOPE_BOTH_M = 350;    // one-sided window: higher ground on both sides
+const ENVELOPE_LOW_M = 400;     // one-sided mean window: point must be the neighbourhood low
+const LOW_RAMP_M = 8;           // m of low-point slack before the bridge gate opens
+const LIFT_CAP_M = 50;          // m the bridge may lift: keeps it off the skyline
 const ENVELOPE_SMOOTH_M = 30;   // light smoothing keeps the ridge line continuous
 const VALLEY_MASK_M = 90;       // valley-mask smoothing: spreads the bridge edge
 const DEPTH_GATE_M = 30;        // rim depth before a bridge lift starts
@@ -65,6 +69,29 @@ function sideMax(elevation, width, height, r) {
   return { west, east };
 }
 
+// One-sided sliding mean along each row: west[i] = mean over [i-r, i],
+// east[i] = mean over [i, i+r]. Running sum per row, O(n).
+function sideMean(elevation, width, height, r) {
+  const west = new Float32Array(width * height);
+  const east = new Float32Array(width * height);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    let acc = 0;
+    for (let x = 0; x < width; x++) {
+      acc += elevation[row + x];
+      if (x >= r) acc -= elevation[row + x - r];
+      west[row + x] = acc / Math.min(x + 1, r + 1);
+    }
+    acc = 0;
+    for (let x = width - 1; x >= 0; x--) {
+      acc += elevation[row + x];
+      if (width - 1 - x >= r) acc -= elevation[row + x + r];
+      east[row + x] = acc / Math.min(width - x, r + 1);
+    }
+  }
+  return { west, east };
+}
+
 // Terrain-derived layer, built once per patch: the ridge-line envelope, the
 // macro gradients, and the smoothed uphill unit vectors for impact detection.
 function buildTerrainLayer(patch) {
@@ -74,6 +101,8 @@ function buildTerrainLayer(patch) {
   const { max: rim } = slidingMinMax(elevation, width, height, rEnv);
   const rBoth = Math.max(1, Math.round(ENVELOPE_BOTH_M / mpp));
   const { west: rimW, east: rimE } = sideMax(elevation, width, height, rBoth);
+  const rLow = Math.max(1, Math.round(ENVELOPE_LOW_M / mpp));
+  const { west: meanW, east: meanE } = sideMean(elevation, width, height, rLow);
   const rSm = Math.max(1, Math.round(ENVELOPE_SMOOTH_M / mpp));
   const rVm = Math.max(1, Math.round(VALLEY_MASK_M / mpp));
   // Ridge-line surface that hugs the rock and bridges valley-to-ridge. The
@@ -81,13 +110,16 @@ function buildTerrainLayer(patch) {
   // 350 m one-sided windows — the physical signature of a valley the wind
   // crosses: a crest has no rise on either side and hugs, a flank has the
   // rise on one side only and hugs (the wind climbs the wall and strikes
-  // it), a valley floor or draw has it on both. HOW HIGH it bridges is the
-  // rim depth: ground below the bounding ridge tops within the 400 m window.
-  // The valley mask is smoothed over 90 m before it lifts, so the bridge
-  // ramps on and off gradually instead of stepping: a fast streamer chases
-  // the rising envelope without dipping into the valley entrance. Crests,
-  // plateaus and flanks ride a few metres above the rock; valley floors and
-  // draws lift to the rim height, so streamers arc ridge-to-ridge across the
+  // it), a valley floor or draw has it on both. On top of that the point must
+  // be the low of its neighbourhood: both 400 m one-sided means above it, so
+  // a flank overlooking a narrow draw (whose floor sits below the mean) hugs
+  // instead of floating. HOW HIGH it bridges is the rim depth, capped at
+  // 50 m: an uncapped lift threw the bridged valleys onto the skyline above
+  // the near ridge. The valley mask is smoothed over 90 m before it lifts, so
+  // the bridge ramps on and off gradually instead of stepping: a fast
+  // streamer chases the rising envelope without dipping into the valley
+  // entrance. Crests, plateaus and flanks ride a few metres above the rock;
+  // valley floors and draws lift under the cap, so streamers arc across the
   // span and still strike the opposite wall.
   const mask = new Float32Array(n);
   for (let y = 0; y < height; y++) {
@@ -98,7 +130,9 @@ function buildTerrainLayer(patch) {
       const riseW = rimW[i] - elev;
       const riseE = rimE[i] - elev;
       const depth = Math.max(0, rim[i] - elev);
-      mask[i] = smoothstep((Math.min(riseW, riseE) - BOTH_GATE_M) / 10)
+      const low = Math.min(meanW[i], meanE[i]) - elev;
+      mask[i] = smoothstep(low / LOW_RAMP_M)
+        * smoothstep((Math.min(riseW, riseE) - BOTH_GATE_M) / 10)
         * smoothstep((depth - DEPTH_GATE_M) / DEPTH_K_M);
     }
   }
@@ -107,7 +141,7 @@ function buildTerrainLayer(patch) {
   const surface = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const depth = Math.max(0, rim[i] - elevation[i]);
-    lift[i] = maskS[i] * depth;
+    lift[i] = maskS[i] * Math.min(depth, LIFT_CAP_M);
     surface[i] = elevation[i] + HOVER_AGL + lift[i];
   }
   const envelopeZ = boxMean(surface, width, height, rSm);

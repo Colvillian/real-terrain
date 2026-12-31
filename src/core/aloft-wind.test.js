@@ -36,17 +36,20 @@ test('envelopeZ rides the ridge line and stays up over holes', () => {
   // (within ~50 ft of the ridge line, the user contract).
   const crestClear = clear(30);
   assert.ok(crestClear >= 2 && crestClear <= 5, `crest ride ${crestClear} m`);
-  // Narrow draw at x=60 (20 m wide): the 600 m rim window bridges it to the
-  // rim height — the wind never falls into the draw.
+  // Narrow draw at x=60 (20 m wide): the bridge lifts it clear of the rock —
+  // the wind never falls into the draw.
   const drawClear = clear(60);
-  assert.ok(drawClear > 300, `draw bridged to rim: ${drawClear} m`);
+  assert.ok(drawClear > 15, `draw bridged: ${drawClear} m`);
   // Wide valley floor (x 63-69): ridge-to-ridge bridging — the envelope
-  // stays UP at (near) saddle height across the whole span instead of
-  // following the floor down between the ridges.
+  // stays UP across the whole span instead of following the floor down
+  // between the ridges, but the lift is capped at 50 m so a bridged valley
+  // never projects into the sky above the near ridge.
   let floorMin = Infinity;
   for (let x = 63; x <= 69; x++) floorMin = Math.min(floorMin, clear(x));
-  assert.ok(floorMin > 200, `wide valley bridged: min clearance ${floorMin} m`);
-  assert.ok(floorMin < drawClear, `deeper draw lifts higher: ${floorMin} < ${drawClear}`);
+  // The 90 m mask smoothing ramps the bridge on at the valley entrance, so
+  // the span edges sit lower than the lifted core (~45 m); both stay under
+  // the 50 m cap and well clear of the floor.
+  assert.ok(floorMin > 20 && floorMin < 90, `wide valley bridged under cap: ${floorMin} m`);
   // No dive-and-pop: the ridge-line surface is continuous — no adjacent
   // column jumps more than 50 m (the old HUG pull-down snapped ~100 m).
   let maxDelta = 0;

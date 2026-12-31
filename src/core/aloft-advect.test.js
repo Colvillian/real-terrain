@@ -74,7 +74,9 @@ test('particles ride the ridge-line envelope over the valley without tunneling',
   const p90c = clears[Math.floor(clears.length * 0.9)];
   const p90t = tracks[Math.floor(tracks.length * 0.9)];
   assert.ok(minClear >= 3, `never tunnels underground: min clearance ${minClear} m`);
-  assert.ok(p90c > 60, `rides above the floor, not on it: p90 clearance ${p90c} m`);
+  // The bridge lift is capped at 50 m, so the lifted core rides ~45 m above
+  // the floor and the ramp edges lower: above the floor, never on it.
+  assert.ok(p90c > 25, `rides above the floor, not on it: p90 clearance ${p90c} m`);
   assert.ok(p90t < 200, `tracks the envelope within settle lag: p90 |z-env| ${p90t} m`);
   assert.ok(pool.z[0] >= 0, 'pool state intact');
 });
