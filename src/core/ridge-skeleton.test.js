@@ -60,6 +60,20 @@ const canyonPatch = (W, H, mpp) => {
   return mk(W, H, mpp, elev);
 };
 
+// Broad flat-topped dome: flat summit radius 50 px, cosine skirt to 90 px —
+// the classic lawnmower-blob trap for mask chaining.
+const domePatch = () => {
+  const W = 512, H = 128;
+  const elev = new Float32Array(W * H).fill(400);
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const d = Math.hypot(x - 256, y - 64);
+      const f = d <= 50 ? 1 : d < 90 ? 0.5 * (1 + Math.cos(Math.PI * (d - 50) / 40)) : 0;
+      elev[y * W + x] += 140 * f;
+    }
+  return mk(W, H, 15, elev);
+};
+
 // Physical-metre position of the hottest pixel in a mask row.
 const peakX = (mask, w, h, mpp) => {
   const row = Math.floor(h / 2) * w;
@@ -135,6 +149,28 @@ test('resolution invariance: 15 m/px and 5 m/px align crest and floor', () => {
   const f15 = peakX(getRidgeSkeleton(canyonPatch(512, 128, 15)).drawMask, 512, 128, 15);
   const f5 = peakX(getRidgeSkeleton(canyonPatch(1536, 384, 5)).drawMask, 1536, 384, 5);
   assert.ok(Math.abs(f15.xM - f5.xM) <= 30, `floor drift: ${f15.xM} m vs ${f5.xM} m`);
+});
+
+test('broad flat-topped dome: clean 1-px tree polylines, zero hairpins', () => {
+  const sk = getRidgeSkeleton(domePatch());
+  assert.ok(sk.primary.length >= 1, 'no crest traced across the dome');
+  const longest = Math.max(...sk.primary.map((l) => l.length));
+  assert.ok(longest >= 20, `primary crests fragmented: longest ${longest} pts`);
+  let hairpins = 0, maxStep = 0;
+  for (const tier of ['primary', 'secondary', 'tertiary', 'draws'])
+    for (const l of sk[tier]) {
+      const xs = l.map((p) => p.u * 512), ys = l.map((p) => p.v * 128);
+      for (let k = 1; k < l.length; k++)
+        maxStep = Math.max(maxStep, Math.hypot(xs[k] - xs[k - 1], ys[k] - ys[k - 1]));
+      for (let k = 2; k < l.length; k++) {
+        const ax = xs[k - 1] - xs[k - 2], ay = ys[k - 1] - ys[k - 2];
+        const bx = xs[k] - xs[k - 1], by = ys[k] - ys[k - 1];
+        const dot = (ax * bx + ay * by) / (Math.hypot(ax, ay) * Math.hypot(bx, by));
+        if (dot < -0.35) hairpins++;
+      }
+    }
+  assert.equal(hairpins, 0, `${hairpins} hairpin reversals — lawnmower fold-back`);
+  assert.ok(maxStep <= 1.6, `polyline steps up to ${maxStep.toFixed(2)} px — not 1-px wide`);
 });
 
 test('flat plain: zero polylines in all tiers, zero spineMask and drawMask', () => {

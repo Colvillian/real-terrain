@@ -90,12 +90,14 @@ export function traceRidgeLines(field, width, height, mpp, opts = {}) {
   }
 
   // Chain 8-connected crest pixels into ordered polylines. Endpoints
-  // (degree ≤ 1) are walked first so each path comes out start-to-end.
+  // (degree ≤ 1) first, start-to-end. Hairpin guard: steps turning more
+  // than ~110° against the previous step are rejected — no hatched folds.
   const seen = new Uint8Array(n);
   const chains = [];
   const walk = (start) => {
     const pts = [start];
     seen[start] = 1;
+    let pdx = 0, pdy = 0; // last step direction, for the hairpin guard
     for (;;) {
       const cur = pts[pts.length - 1];
       const x = cur % width, y = (cur - x) / width;
@@ -104,9 +106,13 @@ export function traceRidgeLines(field, width, height, mpp, opts = {}) {
         const px = x + ox, py = y + oy;
         if (px < 0 || px > width - 1 || py < 0 || py > height - 1) continue;
         const j = py * width + px;
-        if (crest[j] && !seen[j]) { nxt = j; break; }
+        if (!crest[j] || seen[j]) continue;
+        if ((pdx || pdy) && ox * pdx + oy * pdy <
+            -0.35 * Math.hypot(ox, oy) * Math.hypot(pdx, pdy)) continue;
+        nxt = j; break;
       }
       if (nxt < 0) break;
+      pdx = nxt % width - x; pdy = (nxt - (nxt % width)) / width - y;
       seen[nxt] = 1;
       pts.push(nxt);
     }

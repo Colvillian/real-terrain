@@ -1,36 +1,89 @@
 // src/core/ridge-skeleton.js — always-cached multi-scale ridge skeleton for a
 // TerrainPatch, extracted by D8 flow accumulation on the inverted smoothed
-// DEM: water runs up-slope onto the crests, so high-accumulation channels are
-// the exact ridge divides — continuous, branching, zero sideways contour
-// hooks. Three accumulation tiers (primary spines, secondary fingers,
-// tertiary sub-fingers) plus the valley/draw bottoms from the same helper on
-// the plain DEM, plus smoothed continuous masks for physics: spineMask (ridge
-// continuity), drawMask (valley/draw-bottom continuity), drainageArea (log-
-// scaled upstream watershed weight). WeakMap-cached per (patch, opts). Pure
-// math: no DOM, no MapLibre, no window. Node-testable.
+// DEM. Each tier walks the D8 downstream pointers as a tree — headwaters
+// follow dir[i] to the peak — so every polyline is 1-px wide and
+// tree-structured by construction (no lawnmower blobs on wide domes). Three
+// accumulation tiers plus valley draws, plus smoothed continuous masks for
+// physics: spineMask, drawMask, drainageArea. WeakMap-cached per (patch,
+// opts). Pure math: no DOM, no MapLibre, no window. Node-testable.
 
 import { boxMean } from './grid-filters.js';
-import { traceRidgeLines } from './line-tracer.js';
 import { d8FlowAccumulation } from './flow-accum.js';
 
 const CACHE = new WeakMap();
 
-// Tier ladder. areaM2: accumulation threshold in square metres (divided by
-// mpp² so the same physical catchment size selects the same pixels at any
-// resolution); minLengthM: stray-fragment prune. Gold primary owns the main
-// mountain spines; cyan secondary lights up the branching finger ridges
-// (short spurs included); coral tertiary catches the smaller sub-fingers.
+// Tier ladder. areaM2: accumulation threshold in m² (divided by mpp², so the
+// same physical catchment selects the same pixels at any resolution);
+// minLengthM: stray-fragment prune.
 const TIERS = [
   { key: 'primary', areaM2: 60000, minLengthM: 220 },
   { key: 'secondary', areaM2: 12000, minLengthM: 120 },
   { key: 'tertiary', areaM2: 8000, minLengthM: 70 },
 ];
 const DRAW_AREA_M2 = 15000;   // valley/draw bottoms: creek & side-draw axes
-const PRE_SMOOTH_M = 40;      // boxMean radius (metres) killing 15 m pixel jitter
+const PRE_SMOOTH_M = 30;      // per-pass boxMean radius (metres), applied twice
 const SPINE_SMOOTH_M = 45;    // light ~45 m smoothing of the spine mask
 const DRAW_SMOOTH_M = 45;     // ~45 m smoothing of the draw-bottom mask
 const DRAIN_SMOOTH_M = 30;    // light ~30 m smoothing of the watershed field
 const SUPPRESS_RAD = 2;       // px dilation: lower tiers never re-trace on top
+const NB8 = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
+
+// Walk one tier's D8 parent tree: headwaters (active pixels with no active
+// upstream feeder) follow dir to the peak, a higher-tier junction, or a
+// visited pixel. Ends-fixed smoothing, length prune.
+function traceTree(acc, dir, width, height, mpp, th, minLengthM,
+  tierOf, tierIdx, suppress) {
+  const n = width * height;
+  const active = new Uint8Array(n);
+  const seen = new Uint8Array(n);
+  for (let i = 0; i < n; i++)
+    active[i] = acc[i] >= th && !(suppress && suppress[i]) ? 1 : 0;
+  const chains = [];
+  for (let s = 0; s < n; s++) {
+    if (!active[s]) continue;
+    const sx = s % width, sy = (s - sx) / width;
+    let feeder = false;
+    for (const [ox, oy] of NB8) {
+      const px = sx + ox, py = sy + oy;
+      if (px < 0 || px >= width || py < 0 || py >= height) continue;
+      const j = py * width + px;
+      if (active[j] && dir[j] === s) { feeder = true; break; }
+    }
+    if (feeder) continue;
+    const pts = [s];
+    seen[s] = 1;
+    for (;;) {
+      const d = dir[pts[pts.length - 1]];
+      if (d < 0) break; // peak/sink: the walk ends here
+      if (tierOf && tierOf[d] > 0) { pts.push(d); break; } // snap to junction
+      if (seen[d] || !active[d]) break;
+      seen[d] = 1;
+      pts.push(d);
+    }
+    if (pts.length >= 2) chains.push(pts);
+  }
+  const out = [];
+  for (const pts of chains) {
+    let px = pts.map((i) => i % width);
+    let py = pts.map((i) => (i - (i % width)) / width);
+    for (let pass = 0; pass < 2; pass++) { // 3-point moving average, ends fixed
+      const nu = px.slice(), nv = py.slice();
+      for (let k = 1; k < pts.length - 1; k++) {
+        nu[k] = (px[k - 1] + px[k] + px[k + 1]) / 3;
+        nv[k] = (py[k - 1] + py[k] + py[k + 1]) / 3;
+      }
+      px = nu; py = nv;
+    }
+    let lenPx = 0;
+    for (let k = 1; k < pts.length; k++)
+      lenPx += Math.hypot(px[k] - px[k - 1], py[k] - py[k - 1]);
+    if (lenPx * mpp < minLengthM) continue;
+    out.push({ lengthM: lenPx * mpp, points: pts.map((i, k) => ({
+      u: (px[k] + 0.5) / width, v: (py[k] + 0.5) / height, strength: acc[i] })) });
+  }
+  out.sort((a, b) => b.lengthM - a.lengthM);
+  return out.map((l) => l.points);
+}
 
 // Rasterize traced polylines back to crest pixels (for tier suppression).
 function linesToMask(lines, width, height) {
@@ -45,8 +98,7 @@ function linesToMask(lines, width, height) {
   return mask;
 }
 
-// Square dilation by `rad` px: every pixel within the square of a crest pixel
-// becomes suppressed, so the next tier stays visually distinct on top.
+// Square dilation by `rad` px: pixels near a crest pixel become suppressed.
 function dilate(mask, width, height, rad) {
   const out = new Uint8Array(mask);
   for (let y = 0; y < height; y++) {
@@ -66,8 +118,7 @@ function dilate(mask, width, height, rad) {
 }
 
 // Log-scale a field over pixels meeting `floor`, boxMean-smooth it, and
-// normalize into 0..1 (pixels below the floor read 0). Shared by the three
-// continuous masks so smoothing/normalization never drifts between them.
+// normalize into 0..1. Shared by the continuous masks so they never drift.
 function logSmoothNormalize(src, width, height, floor, radiusPx) {
   const raw = new Float32Array(src.length);
   for (let i = 0; i < src.length; i++) {
@@ -83,13 +134,10 @@ function logSmoothNormalize(src, width, height, floor, radiusPx) {
 }
 
 // getRidgeSkeleton(patch, opts?) → { primary, secondary, tertiary, draws,
-// spineMask, drawMask, drainageArea, stats }. Runs once per (patch, opts)
-// pair (WeakMap cache) and returns the identical object on every later call,
-// so seam math and the renderer share one solve. opts overrides the tuned
-// defaults — every field optional: preSmoothM, spineSmoothM,
-// drawSmoothM, drainSmoothM, tiers [{areaM2, minLengthM}], drawAreaM2,
-// drawMinLengthM, spineFloorM2. Used by the viewer with no opts; the
-// playground page sweeps them live.
+// spineMask, drawMask, drainageArea, stats }. WeakMap-cached per (patch,
+// opts); opts overrides the tuned defaults — every field optional:
+// preSmoothM, spineSmoothM, drawSmoothM, drainSmoothM,
+// tiers [{areaM2, minLengthM}], drawAreaM2, drawMinLengthM, spineFloorM2.
 export function getRidgeSkeleton(patch, opts = {}) {
   const sig = JSON.stringify(opts);
   let byOpts = CACHE.get(patch);
@@ -104,52 +152,49 @@ export function getRidgeSkeleton(patch, opts = {}) {
   const drawMinLengthM = opts.drawMinLengthM ?? 120;
   const spineFloorM2 = opts.spineFloorM2 ?? tiers[tiers.length - 1].areaM2;
 
-  // 1. Pre-smooth the DEM (~40 m boxMean) so 15 m pixel jitter and road cuts
-  //    can't seed spurious drainage paths.
-  const smooth = boxMean(elev, width, height,
-    Math.max(1, Math.round(preSmoothM / mpp)));
+  // 1. Pre-smooth: two light ~30 m boxMean passes kill pixel jitter and let
+  //    broad rounded noses converge onto a single crest.
+  const preR = Math.max(1, Math.round(preSmoothM / mpp));
+  const smooth = boxMean(boxMean(elev, width, height, preR), width, height, preR);
 
-  // 2. D8 flow accumulation on the inverted DEM: channels are the ridge
-  //    divides. Pixels above an area threshold chain into polylines; each
-  //    lower tier knocks out the higher tiers' pixels first.
+  // 2. D8 accumulation on the inverted DEM: channels are the ridge divides.
+  //    Strict accumulation sets thresholds/masks; a second tie-broken pass
+  //    supplies the downstream pointers. Each lower tier knocks out the
+  //    higher tiers' pixels first.
   const inv = new Float32Array(n);
   for (let i = 0; i < n; i++) inv[i] = -smooth[i];
   const acc = d8FlowAccumulation(inv, width, height);
+  const dir = new Int32Array(n);
+  d8FlowAccumulation(inv, width, height, dir, true);
   const cellM2 = mpp * mpp;
 
   const tiersOut = {};
   const stats = {};
+  const tierOf = new Int8Array(n); // 0 = untraced; tier index once traced
   let suppress = new Uint8Array(n);
+  let tierIdx = 0;
   for (const tier of tiers) {
-    const th = tier.areaM2 / cellM2;
-    const work = new Float32Array(acc);
-    for (let i = 0; i < n; i++) {
-      if (suppress[i]) work[i] = -1e9; // knocked out by a higher tier
-    }
-    const lines = traceRidgeLines(work, width, height, mpp, {
-      threshold: th, minLengthM: tier.minLengthM, smoothPasses: 2,
-      crestMode: 'threshold',
-    });
+    tierIdx++;
+    const lines = traceTree(acc, dir, width, height, mpp,
+      tier.areaM2 / cellM2, tier.minLengthM, tierOf, tierIdx, suppress);
     tiersOut[tier.key] = lines;
     stats[tier.key] = lines.length;
     const fresh = linesToMask(lines, width, height);
+    for (let i = 0; i < n; i++) if (fresh[i]) tierOf[i] = tierIdx;
     for (let i = 0; i < n; i++) fresh[i] |= suppress[i];
     suppress = dilate(fresh, width, height, SUPPRESS_RAD);
   }
 
-  // 3. Valley/draw bottoms: the same D8 helper on the plain DEM.
-  const accDraw = d8FlowAccumulation(smooth, width, height);
-  const draws = traceRidgeLines(accDraw, width, height, mpp, {
-    threshold: drawAreaM2 / cellM2, minLengthM: drawMinLengthM,
-    smoothPasses: 2, crestMode: 'threshold',
-  });
+  // 3. Valley/draw bottoms: the same D8 walk on the plain DEM.
+  const dirDraw = new Int32Array(n);
+  const accDraw = d8FlowAccumulation(smooth, width, height, dirDraw);
+  const draws = traceTree(accDraw, dirDraw, width, height, mpp,
+    drawAreaM2 / cellM2, drawMinLengthM, null, 0, null);
   stats.draws = draws.length;
 
-  // 4. Continuous masks for physics solvers — smoothed, 0..1, never 1-px
-  //    rails. spineMask: log-scaled ridge accumulation over the spine floor
-  //    (off-ridge pixels read 0, so the seam boost stays a ridge ribbon).
-  //    drawMask: the same over the plain-DEM accumulation — valley/draw-
-  //    bottom continuity for drainage and cold-air math.
+  // 4. Continuous masks for physics — smoothed, 0..1, never 1-px rails.
+  //    spineMask: log-scaled ridge accumulation over the spine floor;
+  //    drawMask: the same over the plain-DEM accumulation.
   const spineFloor = spineFloorM2 / cellM2;
   let spineRawMax = 0;
   for (let i = 0; i < n; i++) {
@@ -164,9 +209,8 @@ export function getRidgeSkeleton(patch, opts = {}) {
   const drawMask = logSmoothNormalize(accDraw, width, height, 2,
     Math.max(1, Math.round((opts.drawSmoothM ?? DRAW_SMOOTH_M) / mpp)));
 
-  // 5. drainageArea: log1p-scaled upstream watershed area in m², lightly
-  //    smoothed, normalized 0..1 — major creeks carry more watershed weight
-  //    than tiny side dimples. Pixels that collect no flow read 0.
+  // 5. drainageArea: log1p-scaled upstream watershed area in m², smoothed,
+  //    normalized 0..1. Pixels that collect no flow read 0.
   const drain = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     if (accDraw[i] >= 2) drain[i] = Math.log1p(accDraw[i] * cellM2);

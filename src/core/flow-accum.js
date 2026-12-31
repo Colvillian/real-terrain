@@ -10,13 +10,19 @@
 const NB8 = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
 const MARGIN = 4; // px border kept clear: crop edges never seed or swallow flow
 
-// d8FlowAccumulation(field, width, height) → Float32Array accumulation counts.
-// field[i] is the surface water flows downhill on; acc[i] = number of pixels
-// (including i itself) that drain through i. Border pixels stay 0.
-export function d8FlowAccumulation(field, width, height) {
+// d8FlowAccumulation(field, width, height, dirOut?, tieBreak?) →
+// Float32Array accumulation counts. field[i] is the surface water flows
+// downhill on; acc[i] = number of pixels (including i itself) that drain
+// through i. Border pixels stay 0. Pass dirOut (Int32Array) to also receive
+// each pixel's downstream pointer (-1 at sinks and the border) for tree
+// tracing. tieBreak: on strictly flat pixels (no strictly-lower neighbour)
+// drain to the first tied neighbour in scan order instead of stalling —
+// keeps ridge divides flowing along flat crests instead of pooling.
+export function d8FlowAccumulation(field, width, height, dirOut, tieBreak) {
   const n = width * height;
   const acc = new Float32Array(n);
-  const down = new Int32Array(n).fill(-1);
+  const down = dirOut ?? new Int32Array(n);
+  down.fill(-1);
   const order = [];
   const interior = (x, y) =>
     x >= MARGIN && x < width - MARGIN && y >= MARGIN && y < height - MARGIN;
@@ -29,7 +35,9 @@ export function d8FlowAccumulation(field, width, height) {
         const px = x + ox, py = y + oy;
         if (!interior(px, py)) continue;
         const v = field[py * width + px];
-        if (v < bestV) { bestV = v; best = py * width + px; }
+        if (v < bestV || (tieBreak && v === bestV && best < 0)) {
+          bestV = v; best = py * width + px;
+        }
       }
       down[i] = best; // -1: local sink, flow terminates here
     }

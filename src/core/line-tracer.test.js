@@ -92,3 +92,25 @@ test('sloping ridge traces the whole spine, not just the top peak', () => {
     'strength did not fall along the descending ridge');
   assert.ok(pts[0].strength > 90, `summit amplitude wrong: ${pts[0].strength}`);
 });
+
+test('wide 5×12 plateau never chains into a lawnmower polyline', () => {
+  const PW = 32, PH = 32;
+  const f = new Float32Array(PW * PH);
+  for (let y = 14; y < 19; y++)
+    for (let x = 10; x < 22; x++) f[y * PW + x] = 1; // 12×5 active plateau
+  const lines = traceRidgeLines(f, PW, PH, MPP,
+    { threshold: 0.5, crestMode: 'threshold', minLengthM: 1 });
+  let total = 0, hairpins = 0;
+  for (const pts of lines) {
+    total += pts.length;
+    const xs = pts.map((p) => p.u * PW), ys = pts.map((p) => p.v * PH);
+    for (let k = 2; k < pts.length; k++) {
+      const ax = xs[k - 1] - xs[k - 2], ay = ys[k - 1] - ys[k - 2];
+      const bx = xs[k] - xs[k - 1], by = ys[k] - ys[k - 1];
+      const dot = (ax * bx + ay * by) / (Math.hypot(ax, ay) * Math.hypot(bx, by));
+      if (dot < -0.35) hairpins++;
+    }
+  }
+  assert.equal(total, 60, 'plateau pixels not all consumed');
+  assert.equal(hairpins, 0, `${hairpins} hairpin reversals — lawnmower fold-back`);
+});
