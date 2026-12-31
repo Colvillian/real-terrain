@@ -18,8 +18,9 @@
 //   separation   positive divergence, same treatment.
 //   rotor        collision stall: sumMag = |vT| + |vS|, netMag = |vNet|;
 //                stall = (sumMag − netMag)/sumMag where sumMag > 0.35, else 0.
-//                Combined with clash + convergence: zero where the streams
-//                are aligned (net = sum) or absent (one current empty).
+//                Fires on opposing collision stall (stall × clash) OR on
+//                warm-meets-cold convergence: conv × a local thermal-drive
+//                sign contrast (hot upslope air meeting shaded drainage).
 //   parting      split seams: positive divergence weighted by
 //                1 − clamp01(netMag / 1.8) — fast coherent flow does not
 //                split; zero on uniform slopes (divergence ~ 0).
@@ -55,7 +56,7 @@ function meanMax(map) {
 export function computeFlowDiagnostics(field) {
   const {
     width, height, metersPerPixel: mpp,
-    vx, vy, speed, thermVx, thermVy, synVx, synVy,
+    vx, vy, speed, thermVx, thermVy, synVx, synVy, thermalDrive,
   } = field;
   const n = width * height;
   const clash = new Float32Array(n);
@@ -115,9 +116,24 @@ export function computeFlowDiagnostics(field) {
     const gate = smoothstep(speed[i] / SPEED_GATE);
     convergence[i] = convS[i] * gate;
     separation[i] = sepS[i] * gate;
-    // Rotor: stall combined with opposed angle + compression; parting:
-    // split divergence damped by fast coherent net flow.
-    rotor[i] = stall[i] * clamp01(clash[i] + convS[i]);
+    // Warm-meets-cold contrast: sum of positive and negative thermal drives
+    // over the 5-pixel neighborhood; both signs present means the streams
+    // collide across a drive seam.
+    const x = i % width, y = (i / width) | 0;
+    const d0 = thermalDrive[i];
+    let warm = d0 > 0 ? d0 : 0, cool = d0 < 0 ? -d0 : 0;
+    const d1 = thermalDrive[x > 0 ? i - 1 : i];
+    if (d1 > 0) warm += d1; else if (d1 < 0) cool -= d1;
+    const d2 = thermalDrive[x < width - 1 ? i + 1 : i];
+    if (d2 > 0) warm += d2; else if (d2 < 0) cool -= d2;
+    const d3 = thermalDrive[y > 0 ? i - width : i];
+    if (d3 > 0) warm += d3; else if (d3 < 0) cool -= d3;
+    const d4 = thermalDrive[y < height - 1 ? i + width : i];
+    if (d4 > 0) warm += d4; else if (d4 < 0) cool -= d4;
+    const contrast = clamp01(Math.min(warm, cool) / 0.5);
+    // Rotor: opposing collision stall, or convergence across that seam;
+    // parting: split divergence damped by fast coherent net flow.
+    rotor[i] = Math.max(stall[i] * clamp01(clash[i]), convS[i] * contrast);
     parting[i] = sepS[i] * (1 - clamp01(speed[i] / PARTING_NET));
     if (turbulence[i] > TURB_WOBBLE) turbAbove++;
   }

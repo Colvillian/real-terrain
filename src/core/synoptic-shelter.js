@@ -49,7 +49,12 @@ export function shelterSynoptic(i, ctx) {
   let mag = ctx.windSpeedMs;
   const cls = classes[i];
   if (cls === LANDFORM.RIDGE) {
-    mag *= 1.05 + 0.15 * clamp01(tpiBroad[i] / 20);
+    // Daytime crests retain ~100% of the free-stream (the tpi term only
+    // nudges sharp crests above ambient). Night keeps its contractual
+    // 1.05 + 0.15·tpi boost; dayK rides the drive sign across twilight.
+    const t = clamp01(tpiBroad[i] / 20);
+    const dayK = clamp01(ctx.drive * 3);
+    mag *= 1.05 + 0.15 * t - (0.05 + 0.07 * t) * dayK;
   } else if (cls === LANDFORM.SADDLE) {
     // Venturi: wind aligned with the saddle axis accelerates through.
     // Flat saddle centers have no axis (aspect -1) — no boost there.

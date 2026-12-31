@@ -182,18 +182,23 @@ test('light wind keeps thermals alive; storm wind washes them to the floor', () 
   });
   const T = -south(0).vy[C]; // thermal alone, full strength
   assert.ok(T > 0.3, `thermals exist in calm air (${T})`);
-  // A 4 mph breeze is below the calm threshold: the thermal survives intact.
+  // Aligned streams combine by the blended root-sum-square cap, never the
+  // linear sum: 4 mph thermal + 5 mph wind reads ~6.4, not 9.
+  const wash = (s) => { const k = Math.max(0, Math.min(1, (s - THERMAL_COUPLING.calmMs) / (THERMAL_COUPLING.washMs - THERMAL_COUPLING.calmMs))); return k * k * (3 - 2 * k); };
+  const trim = (s) => T * (1 - (1 - THERMAL_COUPLING.floor) * wash(s));
+  // A 4 mph breeze is below the calm threshold: thermal intact, RSS cap on.
   const breeze = -south(4 * MPH).vy[C];
-  assert.ok(Math.abs(breeze - (T + blF * 4 * MPH)) < 1e-3,
-    `breeze keeps the full thermal (${breeze} vs ${T + blF * 4 * MPH})`);
-  // A 9 mph prevailing breeze overtakes the thermals: the drive term is
-  // trimmed toward (but never below) the coupling floor.
+  assert.ok(Math.abs(breeze - Math.hypot(trim(4 * MPH), blF * 4 * MPH)) < 1e-3,
+    `breeze sums by RSS (${breeze} vs ${Math.hypot(trim(4 * MPH), blF * 4 * MPH)})`);
+  // A 9 mph prevailing breeze overtakes the thermals but stays under the
+  // linear sum — the aligned cap holds the gust down.
   const gale = -south(9 * MPH).vy[C];
-  assert.ok(gale < T + blF * 9 * MPH - 0.01 && gale > THERMAL_COUPLING.floor * T + blF * 9 * MPH,
-    `prevailing wind overtakes the thermal (${gale})`);
+  assert.ok(Math.abs(gale - Math.hypot(trim(9 * MPH), blF * 9 * MPH)) < 1e-3,
+    `gale sums by RSS (${gale})`);
+  assert.ok(gale < T + blF * 9 * MPH - 0.01, `aligned cap beats the linear sum (${gale})`);
   // A 20 mph storm keeps only the coupling floor fraction of the thermal.
   const storm = -south(20 * MPH).vy[C];
-  assert.ok(Math.abs(storm - (THERMAL_COUPLING.floor * T + blF * 20 * MPH)) < 0.01,
+  assert.ok(Math.abs(storm - Math.hypot(trim(20 * MPH), blF * 20 * MPH)) < 0.01,
     `storm washes thermals to the floor (${storm})`);
   // The scalar drive field is wind-independent.
   assert.deepEqual(south(0).thermalDrive, south(20 * MPH).thermalDrive);

@@ -42,7 +42,7 @@ const DRAIN_HOLD = 0.85;       // cold-pool damping of the drainage vector
 
 // Coupling: katabatic reads as a drainage wind (katMs); light synoptic air
 // (< calmMs) leaves thermals intact, storms wash to the floor.
-export const THERMAL_COUPLING = { ms: 2.4, katMs: 3.0, calmMs: 2.5, washMs: 9.0, floor: 0.25 };
+export const THERMAL_COUPLING = { ms: 2.2, katMs: 3.0, calmMs: 2.5, washMs: 9.0, floor: 0.25 };
 
 let lastSolveMs = 0; // wall-clock dt tracking for the cold-pool transient
 
@@ -220,10 +220,33 @@ export function computeWindField(patch, env = {}) {
       barrierSwirl(x, y, i, sctx);
 
       // Component split: vx = thermVx + synVx, vy = thermVy + synVy.
-      const svx = sx * mag + sctx.swirlX;
-      const svy = sy * mag + sctx.swirlY;
-      const fx = tvx + svx;
-      const fy = tvy + svy;
+      let svx = sx * mag + sctx.swirlX;
+      let svy = sy * mag + sctx.swirlY;
+      // Synoptic stack cap (daytime only): crest boost + shed eddy stay under
+      // ~1.15x free-stream; full night (bandK=0) keeps crests exempt.
+      if (bandK > 0) {
+        const smag = Math.hypot(svx, svy), synCap = 1.15 * w.windSpeedMs;
+        if (smag > synCap) { svx *= synCap / smag; svy *= synCap / smag; }
+      }
+      let fx = tvx + svx;
+      let fy = tvy + svy;
+      // Aligned-gust cap: a daytime thermal running WITH the synoptic sums
+      // to at most the blended root-sum-square of the two streams (4 mph
+      // thermal + 5 mph wind -> ~6.4 mph, not 9-11.8). Opposing vectors keep
+      // 100% linear subtraction. Both components scale by the same factor,
+      // so the vx = thermVx + synVx split stays bit-for-bit exact.
+      if (drive > 0) {
+        const tm = Math.hypot(tvx, tvy), sm = Math.hypot(svx, svy);
+        if (tm > 1e-6 && sm > 1e-6 && tvx * svx + tvy * svy > 0) {
+          const rss = Math.hypot(tm, sm);
+          const m = Math.hypot(fx, fy);
+          if (m > rss) {
+            const k = rss / m;
+            tvx *= k; tvy *= k; svx *= k; svy *= k;
+            fx *= k; fy *= k;
+          }
+        }
+      }
       thermVx[i] = tvx; thermVy[i] = tvy;
       synVx[i] = svx; synVy[i] = svy;
       vx[i] = fx;
