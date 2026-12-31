@@ -2,9 +2,9 @@
 // the collision/seam eddies simulated in core/turbulence-puffs.js. Every
 // puff is a real world coordinate (lon, lat, terrainElev + zAgl metres ASL)
 // pushed through MapLibre's live 3D camera via proj3, so the wisps float
-// above the rock and parallax under pitch. Each puff draws as 3–4 soft round
-// feathered blobs clustered along the roll/orbit tangent and gently rotating
-// with phase — cloudy dust, never streaks. The palette is color-coded and
+// above the rock and parallax under pitch. Each puff draws as one soft round
+// feathered blob — cloudy dust, never streaks or elongated chains. The palette
+// is color-coded and
 // theme-aware: warm-meets-cold collisions (rotors) render magenta — deep
 // 192,40,168 on light grounds, bright 240,76,224 on dark; separating/parting
 // air renders blue — deep 32,116,224 on light, bright 88,196,255 on dark —
@@ -154,26 +154,14 @@ export class TurbulencePuffs {
       const a0 = (ar[0] + (ar[1] - ar[0]) * pool.strength[i])
         * pool.fade[i] * this._opacity;
       if (a0 <= 0.004) continue;
-      // Cluster tangent: rotors oscillate gently about their roll axis;
-      // partings ride the orbit tangent (phase + 0.9 rad/s, matching the
-      // core orbit rate). Blobs cluster along it, gently rotating with phase.
-      const tang = rotor
-        ? pool.rollAng[i] + 0.35 * Math.sin(pool.phase[i] + pool.age[i] * 0.9)
-        : pool.phase[i] + 0.9 * pool.age[i] + 1.5708;
+      // One round blob per puff, gently breathing with phase — no tangent
+      // stagger, so nothing reads elongated.
       const base = Math.min(320, Math.max(
         rotor ? ROTOR_FLOOR_PX : PARTING_FLOOR_PX,
         (rotor ? ROTOR_SPAN_M : PARTING_SPAN_M) * pxM));
-      const lobes = 3 + ((i + ((pool.phase[i] * 10) | 0)) % 2); // 3–4 blobs
-      const sprite = this.sprites[pool.type[i]];
-      const ca = Math.cos(tang), sa = Math.sin(tang);
-      for (let k = 0; k < lobes; k++) {
-        const mid = (lobes - 1) / 2;
-        const off = (k - mid) * base * 0.34;
-        const s = base * (0.80 + 0.15 * Math.sin(pool.phase[i] * 3 + k * 2.1));
-        ctx.globalAlpha = a0 * (0.75 + 0.25 * (1 - k / lobes));
-        ctx.drawImage(sprite,
-          sx + ca * off - s / 2, sy + sa * off - s / 2, s, s);
-      }
+      const s = base * (0.85 + 0.12 * Math.sin(pool.phase[i] * 3));
+      ctx.globalAlpha = a0;
+      ctx.drawImage(this.sprites[pool.type[i]], sx - s / 2, sy - s / 2, s, s);
     }
     ctx.globalAlpha = 1;
   }
