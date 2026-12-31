@@ -12,6 +12,7 @@ export const hud = {
   shadows: document.getElementById('hud-shadows'),
   heat: document.getElementById('hud-heat'),
   heatLegend: document.getElementById('hud-heat-legend'),
+  flowLegend: document.getElementById('hud-flow-legend'),
   flow: document.getElementById('hud-flow'),
   aloft: document.getElementById('hud-aloft'),
   env: document.getElementById('hud-env'),

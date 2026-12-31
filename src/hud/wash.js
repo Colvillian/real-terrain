@@ -1,5 +1,6 @@
 // src/hud/wash.js — ground-wash controls: the mutually exclusive Shadows/Heat
-// pill pair, the shared opacity slider, and the Heat micro-legend. Flow and
+// pill pair, the shared opacity slider, the Heat micro-legend and the
+// Flow/Aloft ribbon-colour legend. Flow and
 // Zones are wired here too but stay fully independent visibility toggles;
 // Zones shares the opacity slider with the ground washes. Pure DOM glue: the
 // app owns the layers state and re-renders through the callbacks.
@@ -19,6 +20,8 @@ export function wireWashControls(hud, layers, { onWash, onFlow, onAloft, onEnv, 
     setPill(hud.zones, layers.zones);
     hud.opacityRow.hidden = !(layers.shadows || layers.heat || layers.zones);
     hud.heatLegend.hidden = !layers.heat;
+    // Ribbon-colour legend rides with whichever particle layer is visible.
+    hud.flowLegend.hidden = !(layers.flow || layers.aloft);
   };
   hud.shadows.addEventListener('click', () => {
     layers.shadows = !layers.shadows;
