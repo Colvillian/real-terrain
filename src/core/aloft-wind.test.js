@@ -84,6 +84,15 @@ test('calm wind gives exactly zero aloft speed everywhere', () => {
   }
 });
 
+test('sub-calm wind is exactly zero: the fade starts at CALM_MS, not at 0', () => {
+  const patch = canyonPatch();
+  const aloft = getAloftField(patch, { windSpeedMs: 0.3 * 0.44704, windFromDeg: 165 });
+  for (let i = 0; i < aloft.avx.length; i++) {
+    assert.equal(aloft.avx[i], 0);
+    assert.equal(aloft.avy[i], 0);
+  }
+});
+
 test('wrapped angles give identical aloft velocity (360≡0, −90≡270)', () => {
   const elev = new Float32Array(W * H).fill(300);
   const flat = makeTerrainPatch({

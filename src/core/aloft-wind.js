@@ -163,10 +163,11 @@ export function getAloftField(patch, weather) {
 
   // Synoptic ambient, met convention, aloft gain, calm fade to exactly 0.
   // Compass angles wrap (360 ≡ 0): normalize so sin/cos stay exact on axis
-  // directions.
+  // directions. The calm gate is exactly 0 below CALM_MS and fades in over
+  // [CALM_MS, 2·CALM_MS] — never a nonzero trickle under the threshold.
   const fromDeg = ((w.windFromDeg % 360) + 360) % 360;
   const fromRad = fromDeg * DEG;
-  const gate = smoothstep(w.windSpeedMs / CALM_MS);
+  const gate = smoothstep((w.windSpeedMs - CALM_MS) / CALM_MS);
   const base = w.windSpeedMs * ALOFT_GAIN * gate;
   const synX = -Math.sin(fromRad) * base;
   const synY = Math.cos(fromRad) * base;
