@@ -7,9 +7,9 @@
 // on uniform slopes, aligned flow, or calm air — wind speed, direction and
 // time move the collision/seam pattern, and the puffs follow it.
 //
-// Rotor puff: a circular 3D loop over the collision — climbs the lower half
-// (zAgl 12 → 40 m), pitches over the top, curls down the lee; dx/dy oscillate
-// along the roll axis while dz runs 90° out of phase. Life 2.5–4.5 s.
+// Rotor puff: a tight rolling pocket over the collision — a breaking-wave
+// arc, zAgl 12 → 44 m with a narrow 6.5 m horizontal swing along the roll
+// axis, dz 90° out of phase. Life 2.5–4.5 s.
 // Parting puff: orbits at zAgl 4–14 m on a 15–35 m radius that expands
 // gently, drifting outward along the split side. Life 3.5–5.5 s.
 
@@ -19,8 +19,8 @@ export const PUFF_SPAWN_MIN = 0.25;    // map value above which a cell can spawn
 
 const ROTOR_LIFE_LO = 2.5, ROTOR_LIFE_HI = 4.5;   // s
 const PARTING_LIFE_LO = 3.5, PARTING_LIFE_HI = 5.5;
-const ROTOR_Z0 = 12, ROTOR_AMP = 14;  // zAgl 12 m base, +28 m over the loop
-const ROTOR_R = 9;                    // m: horizontal loop radius on the roll axis
+const ROTOR_Z0 = 12, ROTOR_AMP = 16;  // zAgl 12 m base, +32 m over the loop
+const ROTOR_R = 6.5;                  // m: tight horizontal swing on the roll axis
 const PARTING_Z0 = 4, PARTING_ZSPAN = 10;   // zAgl 4–14 m
 const PARTING_ORBIT_LO = 15, PARTING_ORBIT_HI = 35; // m
 const PARTING_OMEGA = 0.9;            // rad/s orbit rate

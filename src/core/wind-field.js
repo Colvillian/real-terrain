@@ -42,7 +42,7 @@ const DRAIN_HOLD = 0.85;       // cold-pool damping of the drainage vector
 
 // Coupling: katabatic reads as a drainage wind (katMs); light synoptic air
 // (< calmMs) leaves thermals intact, storms wash to the floor.
-export const THERMAL_COUPLING = { ms: 2.2, katMs: 3.0, calmMs: 2.5, washMs: 9.0, floor: 0.25 };
+export const THERMAL_COUPLING = { ms: 2.4, katMs: 3.0, calmMs: 2.5, washMs: 9.0, floor: 0.25 };
 
 let lastSolveMs = 0; // wall-clock dt tracking for the cold-pool transient
 
@@ -185,8 +185,10 @@ export function computeWindField(patch, env = {}) {
       if (a >= 0) { const ar = a * DEG; ux = -Math.sin(ar); uy = Math.cos(ar); }
       const slopeSin = Math.sin(slopeDeg[i] * DEG);
 
-      // Slope-coupled thermal vector. Daytime: anabatic upslope at ms, bent
-      // toward heat + broad terrain. Night: curved drainage field at drainMs.
+      // Slope-coupled thermal vector. Daytime: anabatic upslope on a
+      // mountain-slope ramp (pow(slope/26, 0.72) — real slopes leverage far
+      // more than raw sin), bent toward heat + broad terrain. Night: curved
+      // drainage field at drainMs with the floorRamp + slopeSin contract.
       const floorRamp = floorBase * clamp01(slopeDeg[i] / 3);
       let tvx = 0, tvy = 0;
       if (drive < 0) {
@@ -205,7 +207,8 @@ export function computeWindField(patch, env = {}) {
           const m = Math.hypot(bx, by) || 1;
           bx /= m; by /= m;
         }
-        const vm = slopeSin * drive * THERMAL_COUPLING.ms * thermScale;
+        const upSlope = Math.pow(clamp01(slopeDeg[i] / 26), 0.72);
+        const vm = upSlope * drive * THERMAL_COUPLING.ms * thermScale;
         tvx = bx * vm; tvy = by * vm;
       }
       tvx += ascent.suctX[i]; tvy += ascent.suctY[i];

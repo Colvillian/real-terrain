@@ -65,6 +65,12 @@ export function shelterSynoptic(i, ctx) {
     mag *= Math.max(0, 0.25 + 0.20 * clamp01(rsp[i] / FOG_RSP)
       - 0.25 * clamp01(-ctx.drive));
   }
+  // Ground boundary layer: w.windSpeedMs is ridgetop free-stream; off the
+  // crest the ground feels a roughness slice of it — exposed crests ~100%,
+  // mid-slopes ~79%, lower slopes ~62% — applied before lee/wake blocking.
+  if (cls !== LANDFORM.RIDGE && cls !== LANDFORM.SADDLE) {
+    mag *= 0.58 + 0.42 * clamp01(rsp[i]);
+  }
   // Barrier wake (wind-shadow.js) and lee shelter overlap on steep faces
   // turned away from the wind; the stronger attenuation wins rather than
   // stacking (a product would double-count). The RIDGE crest band is exempt:

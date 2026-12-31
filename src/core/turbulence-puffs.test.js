@@ -52,7 +52,7 @@ test('rotor puffs fly a circular loop, zAgl 90 deg out of phase', () => {
   const zMax = Math.max(...zs), hMax = Math.max(...hs);
   assert.ok(zMax > 36, `loop climbs to ~40 m (${zMax})`);
   assert.ok(zs[0] >= 11.9 && zs[zs.length - 1] < 14, 'returns to the base height');
-  assert.ok(hMax > 7, `horizontal roll radius ~9 m (${hMax})`);
+  assert.ok(hMax > 5.5, `tight roll radius ~6.5 m (${hMax})`);
   // 90 deg out of phase: horizontal peaks mid-climb, z peaks where roll is 0.
   const iH = hs.indexOf(hMax), iZ = zs.indexOf(zMax);
   assert.ok(zs[iH] > 18 && zs[iH] < 34, `z mid-climb when roll peaks (${zs[iH]})`);

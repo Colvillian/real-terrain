@@ -86,10 +86,12 @@ test('met convention: 270 deg blows east (+vx), 0 deg blows south (+vy grid)', (
     width: 8, height: 8, metersPerPixel: 10,
     elevation: new Float32Array(64).fill(100),
   });
+  // Flat ground: rsp = 0.5, so the boundary-layer slice is 0.58 + 0.42·0.5
+  // = 0.79 of the free-stream — direction is the contract, not full speed.
   const west = computeWindField(flat, { sun: NIGHT_SUN, weather: { windFromDeg: 270, windSpeedMs: 5 } });
-  assert.ok(west.vx[0] > 4.9 && Math.abs(west.vy[0]) < 1e-6, '270 -> +vx');
+  assert.ok(west.vx[0] > 3.9 && Math.abs(west.vy[0]) < 1e-6, '270 -> +vx');
   const north = computeWindField(flat, { sun: NIGHT_SUN, weather: { windFromDeg: 0, windSpeedMs: 5 } });
-  assert.ok(north.vy[0] > 4.9 && Math.abs(north.vx[0]) < 1e-6, '0 -> southward (+vy grid)');
+  assert.ok(north.vy[0] > 3.9 && Math.abs(north.vx[0]) < 1e-6, '0 -> southward (+vy grid)');
 });
 
 test('daytime sunlit slopes drive upslope; clear nights drain downslope', () => {
@@ -170,9 +172,11 @@ test('precomputed shadow/landforms are reused and match lazy computation', () =>
 
 test('light wind keeps thermals alive; storm wind washes them to the floor', () => {
   const MPH = 0.44704;
-  const C = 16 * 32 + 16; // interior pixel: NONE class, unit synoptic exposure
-  // Wind from the south blows upslope the north-rising plane; at the interior
-  // pixel the northward (−vy) component is exactly thermal + wind push.
+  const C = 16 * 32 + 16; // interior pixel: NONE class
+  // The ground boundary layer gives C a fixed slice of the free-stream:
+  // blF = 0.58 + 0.42·rsp[C]. Wind from the south blows upslope the
+  // north-rising plane; the northward (−vy) component is thermal + wind push.
+  const blF = 0.58 + 0.42 * analyzeLandforms(plane).rsp[C];
   const south = (s) => computeWindField(plane, {
     sun: SOUTH_SUN, weather: { cloudCover: 0.05, windSpeedMs: s, windFromDeg: 180 },
   });
@@ -180,16 +184,16 @@ test('light wind keeps thermals alive; storm wind washes them to the floor', () 
   assert.ok(T > 0.3, `thermals exist in calm air (${T})`);
   // A 4 mph breeze is below the calm threshold: the thermal survives intact.
   const breeze = -south(4 * MPH).vy[C];
-  assert.ok(Math.abs(breeze - (T + 4 * MPH)) < 1e-3,
-    `breeze keeps the full thermal (${breeze} vs ${T + 4 * MPH})`);
+  assert.ok(Math.abs(breeze - (T + blF * 4 * MPH)) < 1e-3,
+    `breeze keeps the full thermal (${breeze} vs ${T + blF * 4 * MPH})`);
   // A 9 mph prevailing breeze overtakes the thermals: the drive term is
   // trimmed toward (but never below) the coupling floor.
   const gale = -south(9 * MPH).vy[C];
-  assert.ok(gale < T + 9 * MPH - 0.01 && gale > THERMAL_COUPLING.floor * T + 9 * MPH,
+  assert.ok(gale < T + blF * 9 * MPH - 0.01 && gale > THERMAL_COUPLING.floor * T + blF * 9 * MPH,
     `prevailing wind overtakes the thermal (${gale})`);
   // A 20 mph storm keeps only the coupling floor fraction of the thermal.
   const storm = -south(20 * MPH).vy[C];
-  assert.ok(Math.abs(storm - (THERMAL_COUPLING.floor * T + 20 * MPH)) < 0.01,
+  assert.ok(Math.abs(storm - (THERMAL_COUPLING.floor * T + blF * 20 * MPH)) < 0.01,
     `storm washes thermals to the floor (${storm})`);
   // The scalar drive field is wind-independent.
   assert.deepEqual(south(0).thermalDrive, south(20 * MPH).thermalDrive);
@@ -235,10 +239,12 @@ test('daytime north face: sunlit upper upslopes, shaded lower drains + sucks cro
   assert.ok(band(lo, (i) => a.suctY[i]) < -0.05, 'suction toward the heat');
   // The seam between the two streams parts: positive divergence band.
   assert.ok(computeFlowDiagnostics(f).stats.maxParting > 0.05, 'split seam parts');
-  // A north wind meeting the upper upslope stalls it: rotor + deceleration.
+  // An 8 mph north wind meeting the upper upslope stalls it: rotor +
+  // deceleration. (Thermals now leverage the full slope ramp, so the
+  // collision needs a real opposing wind, not a whisper.)
   const g = computeWindField(p, {
     sun, shadow: computeShadowMask(p, sun.vector),
-    weather: { cloudCover: 0.05, windSpeedMs: 5 * 0.44704, windFromDeg: 0 },
+    weather: { cloudCover: 0.05, windSpeedMs: 8 * 0.44704, windFromDeg: 0 },
   });
   assert.ok(band(up, (i) => g.speed[i]) < 0.75 * band(up, (i) => f.speed[i]),
     'opposing wind decelerates the thermal');
