@@ -13,7 +13,10 @@
 //  2. avx/avy (m/s): the ambient wind in the met [-sin(from), +cos(from)]
 //     convention, ~1.12x aloft exposure, faded to exactly 0 below 0.4 m/s.
 //     Where the smoothed macro gradient rises into the flow a tangential wrap
-//     bends the streamline around massifs instead of ploughing into the slope.
+//     bends the streamline around massifs instead of ploughing into the slope;
+//     the lee side of a crest slows and separates (outward push); and a local
+//     high (ridge top) squeezes the flow faster. Together these make the wind
+//     read as flow — wrap around walls, peel off the lee, accelerate over tops.
 //
 // The terrain-derived layer is WeakMap-cached per patch; velocity is rebuilt
 // per call because the weather scrubs. uphillX/uphillY feed impact detection.
@@ -26,7 +29,12 @@ const ENVELOPE_RADIUS_M = 400;  // rim window: bounding ridge tops to bridge to
 const ENVELOPE_BOTH_M = 350;    // one-sided window: higher ground on both sides
 const ENVELOPE_LOW_M = 400;     // one-sided mean window: point must be the neighbourhood low
 const LOW_RAMP_M = 8;           // m of low-point slack before the bridge gate opens
-const LIFT_CAP_M = 50;          // m the bridge may lift: keeps it off the skyline
+const LIFT_CAP_M = 220;         // m the bridge may lift: true ridge-to-ridge span
+const CREST_SPEEDUP = 0.35;     // +35% wind over a ridge top (venturi squeeze)
+const LEE_SLOW = 0.30;          // -30% wind and outward push on the lee slope
+const CREST_GATE_M = 14;        // rim depth below which the crest squeeze fires
+const CREST_K_M = 10;           // m of depth ramp for the crest mask
+const CREST_TOP_M = 30;         // ring radius for the local-convexity test
 const ENVELOPE_SMOOTH_M = 30;   // light smoothing keeps the ridge line continuous
 const VALLEY_MASK_M = 90;       // valley-mask smoothing: spreads the bridge edge
 const DEPTH_GATE_M = 30;        // rim depth before a bridge lift starts
@@ -105,6 +113,22 @@ function buildTerrainLayer(patch) {
   const { west: meanW, east: meanE } = sideMean(elevation, width, height, rLow);
   const rSm = Math.max(1, Math.round(ENVELOPE_SMOOTH_M / mpp));
   const rVm = Math.max(1, Math.round(VALLEY_MASK_M / mpp));
+  // Rim depth and crest mask: depth feeds the bridge lift below; crest (rock
+  // near the bounding rim) marks where the wind squeezes over the top and
+  // accelerates, and whose lee side slows and separates.
+  const depth = new Float32Array(n);
+  const crest = new Float32Array(n);
+  const rTop = Math.max(1, Math.round(CREST_TOP_M / mpp));
+  const ring = boxMean(elevation, width, height, rTop);
+  for (let i = 0; i < n; i++) {
+    const d = Math.max(0, rim[i] - elevation[i]);
+    depth[i] = d;
+    // A crest is a LOCAL high: shallow rim depth AND convex over the ring.
+    // Flat ground has depth 0 but zero convexity, so it never accelerates.
+    const convex = elevation[i] - ring[i];
+    crest[i] = smoothstep((CREST_GATE_M - d) / CREST_K_M)
+      * smoothstep((convex - 0.5) / 1.5);
+  }
   // Ridge-line surface that hugs the rock and bridges valley-to-ridge. The
   // bridge fires only where higher ground exists on BOTH sides within the
   // 350 m one-sided windows — the physical signature of a valley the wind
@@ -113,9 +137,9 @@ function buildTerrainLayer(patch) {
   // it), a valley floor or draw has it on both. On top of that the point must
   // be the low of its neighbourhood: both 400 m one-sided means above it, so
   // a flank overlooking a narrow draw (whose floor sits below the mean) hugs
-  // instead of floating. HOW HIGH it bridges is the rim depth, capped at
-  // 50 m: an uncapped lift threw the bridged valleys onto the skyline above
-  // the near ridge. The valley mask is smoothed over 90 m before it lifts, so
+  // instead of floating. HOW HIGH it bridges is the rim depth (capped at 220 m
+  // so a very deep basin stays under the skyline): the wind arcs ridge-to-ridge
+  // across the span. The valley mask is smoothed over 90 m before it lifts, so
   // the bridge ramps on and off gradually instead of stepping: a fast
   // streamer chases the rising envelope without dipping into the valley
   // entrance. Crests, plateaus and flanks ride a few metres above the rock;
@@ -140,8 +164,7 @@ function buildTerrainLayer(patch) {
   const lift = new Float32Array(n);
   const surface = new Float32Array(n);
   for (let i = 0; i < n; i++) {
-    const depth = Math.max(0, rim[i] - elevation[i]);
-    lift[i] = maskS[i] * Math.min(depth, LIFT_CAP_M);
+    lift[i] = maskS[i] * Math.min(depth[i], LIFT_CAP_M);
     surface[i] = elevation[i] + HOVER_AGL + lift[i];
   }
   const envelopeZ = boxMean(surface, width, height, rSm);
@@ -170,7 +193,7 @@ function buildTerrainLayer(patch) {
     const g = Math.hypot(gx[i], gy[i]);
     if (g > 1e-6) { uphillX[i] = gx[i] / g; uphillY[i] = gy[i] / g; }
   }
-  return { envelopeZ, gx, gy, uphillX, uphillY };
+  return { envelopeZ, gx, gy, uphillX, uphillY, depth, crest };
 }
 
 const CACHE = new WeakMap();
@@ -201,8 +224,8 @@ export function getAloftField(patch, weather) {
       // smoothed gradient bends the streamline around the massif instead of
       // letting it plough into the slope. Smoothed gradients -> organic curves.
       const rise = t.gx[i] * vx + t.gy[i] * vy;
+      const g = Math.hypot(t.gx[i], t.gy[i]);
       if (rise > 0) {
-        const g = Math.hypot(t.gx[i], t.gy[i]);
         if (g > 1e-6) {
           const wrap = Math.min(WRAP_MAX, (rise / WRAP_FULL) * WRAP_MAX);
           let tx = -t.gy[i] / g, ty = t.gx[i] / g; // perpendicular to gradient
@@ -210,7 +233,19 @@ export function getAloftField(patch, weather) {
           vx += tx * wrap * base;
           vy += ty * wrap * base;
         }
+      } else if (g > 1e-6) {
+        // Lee side of a crest: the flow descends, slows and separates — an
+        // outward push along the downhill gradient so streamers peel off the
+        // wall instead of sticking to it.
+        const lee = Math.min(1, -rise / WRAP_FULL);
+        vx *= 1 - LEE_SLOW * lee;
+        vy *= 1 - LEE_SLOW * lee;
+        vx += (t.gx[i] / g) * lee * base * 0.25;
+        vy += (t.gy[i] / g) * lee * base * 0.25;
       }
+      // Ridge-top squeeze: wind accelerates over the crest.
+      const squeeze = 1 + CREST_SPEEDUP * t.crest[i];
+      vx *= squeeze; vy *= squeeze;
       avx[i] = vx; avy[i] = vy;
     }
   }

@@ -42,14 +42,12 @@ test('envelopeZ rides the ridge line and stays up over holes', () => {
   assert.ok(drawClear > 15, `draw bridged: ${drawClear} m`);
   // Wide valley floor (x 63-69): ridge-to-ridge bridging — the envelope
   // stays UP across the whole span instead of following the floor down
-  // between the ridges, but the lift is capped at 50 m so a bridged valley
-  // never projects into the sky above the near ridge.
+  // between the ridges, lifting toward the bounding rim height.
   let floorMin = Infinity;
   for (let x = 63; x <= 69; x++) floorMin = Math.min(floorMin, clear(x));
   // The 90 m mask smoothing ramps the bridge on at the valley entrance, so
-  // the span edges sit lower than the lifted core (~45 m); both stay under
-  // the 50 m cap and well clear of the floor.
-  assert.ok(floorMin > 20 && floorMin < 90, `wide valley bridged under cap: ${floorMin} m`);
+  // the span edges sit below the lifted core; the core rides near rim height.
+  assert.ok(floorMin > 100, `wide valley bridged to rim: ${floorMin} m`);
   // No dive-and-pop: the ridge-line surface is continuous — no adjacent
   // column jumps more than 50 m (the old HUG pull-down snapped ~100 m).
   let maxDelta = 0;
@@ -61,14 +59,18 @@ test('envelopeZ rides the ridge line and stays up over holes', () => {
 });
 
 test('synoptic aloft velocity follows the met convention with the 1.12x gain', () => {
-  const patch = canyonPatch();
-  const aloft = getAloftField(patch, EAST);
-  // Flat valley floor, far from both ridges: pure synoptic east flow.
+  // On flat ground (no crest, no lee) the field is pure synoptic flow.
+  const elev = new Float32Array(W * H).fill(300);
+  const flat = makeTerrainPatch({
+    bounds: [[-118.4, 48.6], [-118.3, 48.6], [-118.3, 48.7], [-118.4, 48.7]],
+    width: W, height: H, metersPerPixel: MPP, elevation: elev,
+  });
+  const aloft = getAloftField(flat, EAST);
   const i = 60 * W + 60;
   assert.ok(Math.abs(aloft.avx[i] - 4 * 1.12) < 0.05, `avx ${aloft.avx[i]}`);
   assert.ok(Math.abs(aloft.avy[i]) < 0.05, `avy ${aloft.avy[i]}`);
   // North wind (from 0 deg) blows south (+vy).
-  const south = getAloftField(patch, { windSpeedMs: 3, windFromDeg: 0 });
+  const south = getAloftField(flat, { windSpeedMs: 3, windFromDeg: 0 });
   const j = 20 * W + 60;
   assert.ok(south.avy[j] > 0 && Math.abs(south.avx[j]) < 0.05);
 });
