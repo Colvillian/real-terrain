@@ -12,6 +12,7 @@ import { computeShadowMask } from './shadow-cast.js';
 import { analyzeLandforms } from './landforms.js';
 import { stepColdPool } from './cold-pool.js';
 import { shelterSynoptic } from './synoptic-shelter.js';
+import { computeWindShadow } from './wind-shadow.js';
 import { buildSwirlPotential, barrierSwirl } from './barrier-swirl.js';
 import { drainageField, blendNightDrainage } from './drainage-field.js';
 import { patchCenter } from './terrain.js';
@@ -150,6 +151,7 @@ export function computeWindField(patch, env = {}) {
 
   const fromRad = w.windFromDeg * DEG;
   const synX = -Math.sin(fromRad), synY = Math.cos(fromRad); // east, south
+  const windShadow = computeWindShadow(patch, w.windFromDeg); // cached per wind dir
 
   // Light air leaves thermals intact; strong synoptic wind mixes them out.
   const wash = smoothstep(clamp01((w.windSpeedMs - THERMAL_COUPLING.calmMs) / (THERMAL_COUPLING.washMs - THERMAL_COUPLING.calmMs)));
@@ -157,7 +159,7 @@ export function computeWindField(patch, env = {}) {
 
   // Shared scratch context for the per-pixel shelter/swirl helpers.
   const sctx = {
-    slopeDeg, aspectDeg, rsp, tpiBroad, classes, psi,
+    slopeDeg, aspectDeg, rsp, tpiBroad, classes, psi, windShadow,
     mpp, width, height,
     pool, drive: 0, windSpeedMs: w.windSpeedMs, synX, synY,
     sx: 0, sy: 0, mag: 0, dotUp: 0, ux: 0, uy: 0, swirlX: 0, swirlY: 0,
@@ -186,13 +188,10 @@ export function computeWindField(patch, env = {}) {
 
       // Slope-coupled thermal vector. Daytime: anabatic upslope at ms,
       // untouched by the night floor. Night: one continuous curved drainage
-      // field (drainage-field.js) replaces the binary DRAW channelization —
-      // local downslope spills off the finger ridges, the magnetic trough
-      // pull bends it into the draws mid-flank, and the canyon axis carries
-      // it down-canyon in the bottoms. The magnitude keeps the katMs scale
-      // (no 3x cliff); the cold pool damps the vector where the drainage
-      // weight is high, so quiet bottoms run a cohesive 0.5-1.2 m/s creek.
-      // The night slope floor ramps over 0..3 deg: flat meadows stay calm.
+      // field (drainage-field.js) — local downslope spills off the finger
+      // ridges, the trough pull bends it into the draws, the canyon axis
+      // carries it down-canyon; the pool damps high-weight pixels so quiet
+      // bottoms run a cohesive creek. Floor ramps over 0..3 deg: calm plains.
       const floorRamp = 0.25 * clamp01(slopeDeg[i] / 3);
       let tvx = 0, tvy = 0;
       if (drive < 0) {

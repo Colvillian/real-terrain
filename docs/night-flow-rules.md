@@ -55,7 +55,8 @@ WeakMap-cached field per TerrainPatch drives every night pixel:
 
 ## 4. Ridge shelter (lee side) — `src/core/synoptic-shelter.js`
 Shelter chain, in order: tangent-plane projection around spurs (18..35°),
-landform-class shelter, steep-lee attenuation, cold-pool hold-down.
+landform-class shelter, barrier-wake / steep-lee attenuation (stronger wins),
+windward stagnation, cold-pool hold-down.
 - Ridge: `mag *= 1.05 + 0.15 · clamp01(tpiBroad/20)`.
 - Saddle Venturi: `mag *= 1.05 + 0.20 · align²` only where the saddle has
   an axis (`aspect ≥ 0`) — flat saddle centers get no boost.
@@ -64,8 +65,21 @@ landform-class shelter, steep-lee attenuation, cold-pool hold-down.
   the most shelter, upper gullies keep more of the prevailing wind. The
   −drive term is strictly 0 in daytime, so a sunlit draw never gains extra
   wind.
+- Barrier wake (`src/core/wind-shadow.js`): a per-pixel upwind raymarch
+  (out to 800 m, progressive 1→2→4 px stepping) tracks the peak horizon
+  tangent `tanMax`; smoothstep over `tanMax` 0.06→0.28 (~3.5°–16°) gives
+  `windShadow ∈ [0,1]`. Deep wake attenuates to ~15% of the wind
+  (`WAKE_CUT = 0.85`). The RIDGE crest band is **exempt** — the crest IS the
+  barrier and pokes above its own wake, so exposed crests keep full speed
+  while everything below it feels the shadow. Cached per
+  `(patch, rounded windFromDeg)`.
 - Lee: threshold `LEE_DOT = −0.35` on dot(synoptic, uphill), max cut
-  `LEE_MAX_CUT = 0.6`. Ridge exposure beats draw shelter.
+  `LEE_MAX_CUT = 0.78`. The wake and the lee cut **overlap** on steep faces
+  turned away from the wind; the stronger attenuation wins (`max`), never a
+  product (a product would double-count). Ridge exposure beats draw shelter.
+- Windward stagnation: a face turned head-on into the wind (`dotUp > 0.55`)
+  and steep (`slope > 30°`) slows the air that piles against it,
+  `mag *= 1 − 0.30 · head · face`.
 - Pool hold-down: `mag *= 1 − POOL_HOLD · pool`, `POOL_HOLD = 0.55`, only
   when drive < 0.
 
@@ -78,7 +92,9 @@ landform-class shelter, steep-lee attenuation, cold-pool hold-down.
 - Leeward bias: `leeW = clamp01((0.20 − dotUp) / 0.55)` — full shed on
   faces turned away from the wind, zero on windward noses (dotUp ≥ 0.20).
   A crest sheds downwind, not identically on both sides.
-- Shed rate `min(1.2, 0.40 · mag · cross · leeW)` m/s cap.
+- Shed rate `min(1.2, 0.45 · windSpeedMs, 0.40 · mag · cross · leeW)` m/s
+  cap — the shed never exceeds 45% of the free wind, so light air sheds
+  light eddies and calm air sheds nothing.
 - Handedness is wind-direction-aware: `hand = sign(sx·dpx + sy·dpy)` across
   the potential gradient, so reversing the wind 180° reverses the eddy
   rotation. Potential-gradient gain `gain = 14`.
@@ -126,10 +142,12 @@ air out of the bottom **briefly**, then the denser pool re-holds it down.
 
 ## 7. The physical rule the whole night flow serves
 **At night the wind does not reach the canyon bottoms when ridges stand on
-top.** Measured at 20:00/9 mph/165°:
-- ridge crests 4.05 m/s, along-wind alignment 0.98;
-- open slopes 3.39 m/s, alignment 0.97;
-- draw bottoms 1.17 m/s, along-wind 0.28 (that motion is drainage, not the
+top.** Measured at 20:00/9 mph/165° (with the barrier wake active):
+- ridge crests 3.89 m/s, along-wind alignment 0.98 (the exempt crest band
+  keeps full speed; its shadowed lee flank rides the lee rule);
+- open slopes 2.73 m/s, alignment 0.93 (a third of them sit in the ridge
+  wake and run calm);
+- draw bottoms 1.08 m/s, along-wind 0.20 (that motion is drainage, not the
   prevailing wind);
 - 51% of draw bottoms sit in the ridge lee (higher ground windward within
   400 m).
@@ -140,8 +158,8 @@ it down-valley (§3). Any change that makes bottoms "windy" at night breaks
 this rule.
 
 ## 8. Regression reference numbers (20:00, clear, from 165°)
-- 3 mph: 15% up / 84% down; draw seeds climb ≤ 2 m (median 0).
-- 9 mph: 35% up / 65% down; open-slope particles may climb (5% > 100 m).
+- 3 mph: 14% up / 85% down; draw seeds climb ≤ 2 m (median 0).
+- 9 mph: 34% up / 66% down; open-slope particles may climb (5% > 100 m).
 - Deep-draw axis alignment 0.86; barrier curl mean 0.010 / max 0.116 1/s.
 - Calm (0 mph): 0% up / 99% down — drainage owns everything.
 - Adversarial suite (`night-physics.test.js`): ridge crest pool stays 0
