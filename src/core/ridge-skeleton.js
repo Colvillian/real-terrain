@@ -15,9 +15,9 @@ const CACHE = new WeakMap();
 // threshold: minimum TPI prominence (metres) to count as crest; minLengthM:
 // stray-fragment prune. stampR/weight feed the spineMask crest ribbon.
 const TIERS = [
-  { key: 'primary', radiusM: 360, threshold: 14, minLengthM: 260, stampR: 4, weight: 1 },
-  { key: 'secondary', radiusM: 170, threshold: 7, minLengthM: 150, stampR: 3, weight: 0.55 },
-  { key: 'tertiary', radiusM: 75, threshold: 3.5, minLengthM: 90, stampR: 2, weight: 0.3 },
+  { key: 'primary', radiusM: 360, threshold: 8, minLengthM: 220, stampR: 4, weight: 1 },
+  { key: 'secondary', radiusM: 170, threshold: 4, minLengthM: 130, stampR: 3, weight: 0.55 },
+  { key: 'tertiary', radiusM: 75, threshold: 2, minLengthM: 80, stampR: 2, weight: 0.3 },
 ];
 const SPINE_SMOOTH_M = 45; // light ~45 m smoothing of the spine mask
 const SUPPRESS_RAD = 2;    // px dilation: lower tiers never re-trace on top

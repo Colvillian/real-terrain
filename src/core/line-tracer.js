@@ -1,19 +1,41 @@
 // src/core/line-tracer.js — pure crest/seam polyline tracer over a scalar
-// Float32Array field: threshold mask → gradient-direction NMS → 8-connected
+// Float32Array field: threshold mask → crest detection → 8-connected
 // chaining → endpoint-preserving smoothing → length pruning. Shared by the
 // ridge/finger skeleton and the collision & parting seams. No DOM, no
 // MapLibre, no window. Node-testable.
 
 const NB8 = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
+const MARGIN = 4; // px border kept clear: boxMean edge-clamping can't fake lines
 
-// A pixel is crest when it is the local max along the gradient direction.
-// Symmetric peaks (zero central-difference gradient) and flat plateaus fall
-// back to an 8-neighbour check with a scan-order tie-break, so plateaus
-// collapse to one point instead of filling the whole patch.
-function isCrest(field, w, h, i, v) {
+// Cross-ridge mode (default — ridge skeleton): a pixel is crest when it is a
+// strict local peak along at least one of the 4 opposing neighbour pairs
+// (E–W, N–S, NE–SW, NW–SE): a tie on one side is allowed, but the pixel must
+// sit strictly above the pair's midpoint, so flat plateaus never fill the
+// whole patch. Checking every axis — not just the gradient direction — keeps
+// sloping mountain ridges traced end to end: their cross-ridge axis is a
+// local max everywhere along the spine even though the uphill pixel along
+// the spine is always higher.
+function isCrestCrossRidge(field, w, h, i, v) {
   const x = i % w, y = (i - x) / w;
-  const at = (px, py) => field[(py < 0 ? 0 : py > h - 1 ? h - 1 : py) * w +
-    (px < 0 ? 0 : px > w - 1 ? w - 1 : px)];
+  const at = (px, py) => field[py * w + px];
+  const peak = (a, b) =>
+    ((v >= a && v > b) || (v > a && v >= b)) && v - 0.5 * (a + b) > 0;
+  return peak(at(x - 1, y), at(x + 1, y))          // E–W
+    || peak(at(x, y - 1), at(x, y + 1))            // N–S
+    || peak(at(x + 1, y - 1), at(x - 1, y + 1))    // NE–SW
+    || peak(at(x - 1, y - 1), at(x + 1, y + 1));   // NW–SE
+}
+
+// Gradient mode (collision & parting seams): a pixel is crest when it is the
+// local max along the gradient direction. Symmetric peaks (zero
+// central-difference gradient) and flat plateaus fall back to an 8-neighbour
+// check with a scan-order tie-break, so plateaus collapse to one point
+// instead of filling the whole patch. Stricter than cross-ridge: smooth
+// diagnostic fields trace sparse, meaningful fronts instead of every gentle
+// axis-local bump.
+function isCrestGradient(field, w, h, i, v) {
+  const x = i % w, y = (i - x) / w;
+  const at = (px, py) => field[py * w + px];
   const gx = at(x + 1, y) - at(x - 1, y);
   const gy = at(x, y + 1) - at(x, y - 1);
   if (gx * gx + gy * gy > 1e-12) {
@@ -34,7 +56,8 @@ function isCrest(field, w, h, i, v) {
 }
 
 // traceRidgeLines(field, width, height, mpp, opts) → Array<[{u, v, strength}]>
-// opts: { threshold = 0, minLengthM = 90, smoothPasses = 2, maxLines = 256 }.
+// opts: { threshold = 0, minLengthM = 90, smoothPasses = 2, maxLines = 256,
+// crestMode = 'cross-ridge' | 'gradient' }.
 // u/v are pixel-centre patch coords in (0,1); strength is the raw field value.
 // Polylines come back sorted longest-first, capped at maxLines.
 export function traceRidgeLines(field, width, height, mpp, opts = {}) {
@@ -45,12 +68,16 @@ export function traceRidgeLines(field, width, height, mpp, opts = {}) {
   const minLengthM = opts.minLengthM ?? 90;
   const smoothPasses = opts.smoothPasses ?? 2;
   const maxLines = opts.maxLines ?? 256;
+  const isCrest = opts.crestMode === 'gradient' ? isCrestGradient : isCrestCrossRidge;
   const n = width * height;
 
   const crest = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     const v = field[i];
-    if (v >= threshold && isCrest(field, width, height, i, v)) crest[i] = 1;
+    if (v < threshold) continue;
+    const x = i % width, y = (i - x) / width;
+    if (x < MARGIN || x >= width - MARGIN || y < MARGIN || y >= height - MARGIN) continue;
+    if (isCrest(field, width, height, i, v)) crest[i] = 1;
   }
 
   // Chain 8-connected crest pixels into ordered polylines. Endpoints

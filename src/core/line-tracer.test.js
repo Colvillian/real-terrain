@@ -21,7 +21,9 @@ test('N–S ridge traces one continuous polyline straight down the crest', () =>
   const lines = traceRidgeLines(nsRidge(), W, H, MPP);
   assert.equal(lines.length, 1);
   const pts = lines[0];
-  assert.ok(pts.length >= H - 2, `spine too short: ${pts.length}`);
+  // 4 px border margin trims top and bottom rows; the spine must still run
+  // essentially the full height.
+  assert.ok(pts.length >= H - 12, `spine too short: ${pts.length}`);
   // straight down the crest: every point shares one u column, no drift.
   const u0 = pts[0].u;
   for (const p of pts) {
@@ -55,4 +57,38 @@ test('coords stay strictly inside [0,1] with zero NaNs', () => {
         Number.isFinite(p.strength), `NaN in point ${JSON.stringify(p)}`);
     }
   }
+});
+
+// Sloping ridge: Gaussian cross-section through column 12 whose amplitude
+// drops linearly from north (100 m) to south (30 m). The uphill pixel along
+// the spine is always higher — the exact case gradient-direction NMS
+// rejected, leaving only the summit peak traced.
+function slopingRidge() {
+  const f = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    const amp = 100 - 1.8 * y;
+    for (let x = 0; x < W; x++) {
+      const d = x - 12;
+      f[y * W + x] = amp * Math.exp(-(d * d) / (2 * 2.5 * 2.5));
+    }
+  }
+  return f;
+}
+
+test('sloping ridge traces the whole spine, not just the top peak', () => {
+  const lines = traceRidgeLines(slopingRidge(), W, H, MPP);
+  assert.ok(lines.length >= 1, 'no spine traced on a sloping ridge');
+  const pts = lines[0];
+  // 4 px border margin trims top and bottom; the spine must still span the
+  // whole patch north→south instead of collapsing to the summit.
+  assert.ok(pts.length >= H - 12, `spine truncated: ${pts.length} pts`);
+  assert.ok(pts[0].v < 0.2 && pts[pts.length - 1].v > 0.8,
+    `spine does not span north→south: ${pts[0].v}..${pts[pts.length - 1].v}`);
+  // Stays on the crest column (cross-ridge E–W detection) and follows the
+  // descent: strength falls from the high north end to the low south end.
+  const u0 = pts[0].u;
+  for (const p of pts) assert.ok(Math.abs(p.u - u0) < 1e-6, `u drift: ${p.u}`);
+  assert.ok(pts[0].strength > pts[pts.length - 1].strength,
+    'strength did not fall along the descending ridge');
+  assert.ok(pts[0].strength > 90, `summit amplitude wrong: ${pts[0].strength}`);
 });

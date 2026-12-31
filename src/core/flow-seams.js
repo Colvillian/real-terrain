@@ -2,7 +2,9 @@
 // parting read. Lightly smooths the rotor/parting diagnostic maps (~45 m) so
 // 15 m DEM pixel noise doesn't shatter a continuous front, boosts rotor
 // continuity along the cached ridge skeleton where real collision energy
-// exists, and traces both into continuous polylines with the shared tracer.
+// exists, and traces both into continuous polylines with the shared tracer
+// in strict gradient mode (sparse, meaningful fronts — not every gentle
+// axis-local bump the cross-ridge skeleton mode would accept).
 // The skeleton never fakes collisions: where rotorSmooth is 0 (calm air,
 // aligned flow) the guided field stays strictly 0. Pure math: no DOM, no
 // MapLibre, no window. Node-testable.
@@ -60,9 +62,11 @@ export function extractFlowSeams(patch, diagnostics, skeleton) {
   }
   const rotorSeams = traceRidgeLines(rotorGuided, width, height, mpp, {
     threshold: ROTOR_THRESHOLD, minLengthM: ROTOR_MIN_M, smoothPasses: 2,
+    crestMode: 'gradient',
   });
   const partingSeams = traceRidgeLines(partingSmooth, width, height, mpp, {
     threshold: PARTING_THRESHOLD, minLengthM: PARTING_MIN_M, smoothPasses: 2,
+    crestMode: 'gradient',
   });
   return {
     rotorSeams, partingSeams,
