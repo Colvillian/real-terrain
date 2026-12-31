@@ -58,8 +58,11 @@
     }
     #hud .pills { display: flex; gap: 6px; flex: 1; min-width: 0; }
     #hud .pills .pill { flex: 1; text-align: center; }
-    /* Collapse toggle: hides everything except the header row. */
-    #hud.collapsed > :not(#hud-head) { display: none; }
+    /* Collapse toggle: hides everything except the header row and the
+       ribbon-colour legend, which must stay readable while the panel is
+       collapsed (the [hidden] rule below still wins when no particle
+       layer is active). */
+    #hud.collapsed > :not(#hud-head):not(#hud-flow-legend) { display: none; }
     /* Presets wrap instead of clipping: Broken/Overcast stay fully legible. */
     #hud-wx-presets { flex-wrap: wrap; }
     #hud-wx-presets button { flex: 0 0 auto; }
