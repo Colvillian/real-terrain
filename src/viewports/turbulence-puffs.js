@@ -8,7 +8,8 @@
 // theme-aware: warm-meets-cold collisions (rotors) render magenta — deep
 // 192,40,168 on light grounds, bright 240,76,224 on dark; separating/parting
 // air renders blue — deep 32,116,224 on light, bright 88,196,255 on dark —
-// at raised 0.52–0.85 alpha so the clouds read bold. Soft spans are world
+// at extremeness-scaled alpha (0.24–0.95) — weak clashes fade to wisps,
+// extreme ones go dense. Soft spans are world
 // metres (rotor ~100 m, parting ~70 m) converted to px per frame with a
 // 30/23 px floor, so they scale gently with zoom and stay readable out wide.
 // Owned by FlowCanvas: stepped and drawn on the flow rAF, visible whenever
@@ -23,12 +24,12 @@ const PALETTES = {
   // Light basemaps (topo/relief): deep magenta rotors, deep blue partings.
   light: {
     rotor: '192, 40, 168', parting: '32, 116, 224',
-    rotorA: [0.62, 0.85], partingA: [0.55, 0.80],
+    rotorA: [0.30, 0.95], partingA: [0.26, 0.90],
   },
   // Dark basemaps (hybrid/sat/lidar): bright magenta, bright cyan-blue.
   dark: {
     rotor: '240, 76, 224', parting: '88, 196, 255',
-    rotorA: [0.58, 0.82], partingA: [0.52, 0.78],
+    rotorA: [0.28, 0.92], partingA: [0.24, 0.88],
   },
 };
 const ROTOR_SPAN_M = 100, PARTING_SPAN_M = 70;    // soft blob spans in metres
