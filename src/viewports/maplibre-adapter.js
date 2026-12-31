@@ -148,6 +148,7 @@ export class MapLibreAdapter extends ViewportAdapter {
   setBasemap(id) {
     if (!this._basemaps) return;
     this._basemaps.set(id);
+    this._flowSource.setBasemapTheme(this._basemaps.theme);
     if (this._ready) this._reorder();
   }
 
@@ -181,17 +182,21 @@ export class MapLibreAdapter extends ViewportAdapter {
 
   // --- Airflow particles ---------------------------------------------------
   // Ground flow: FlowCanvas draped over the 3D DEM as a raster above the
-  // active overlay (FlowSource owns the image-source lifecycle).
-  setFlowField(field, bounds) {
-    this._flowSource.setField(field, bounds);
+  // active overlay (FlowSource owns the image-source lifecycle). Turbulence
+  // puffs ride the same canvas tick on a screen-space layer.
+  setFlowField(field, bounds, elevation) {
+    this._flowSource.setField(field, bounds, elevation);
   }
 
   setFlowVisible(visible) {
     this._flowSource.setVisible(visible);
   }
 
-  // Density slider: scales the active particle count. The pool is allocated
-  // once at the 2.0× ceiling, so this never recreates sources or allocates.
+  setFlowPuffOpacity(opacity) {
+    this._flowSource.setPuffOpacity(opacity);
+  }
+
+  // Density slider: scales the active particle count (pool pre-allocated).
   setFlowDensity(density) {
     this._flowSource.setDensity(density);
   }

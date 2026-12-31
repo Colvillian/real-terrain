@@ -74,30 +74,35 @@ export const BASEMAPS = {
     base: ['imagery'],
     reference: ['contours', 'roads', 'labels'],
     hillshade: 'light',
+    theme: 'dark',
   },
   satellite: {
     label: 'Sat',
     base: ['imagery'],
     reference: [],
     hillshade: 'light',
+    theme: 'dark',
   },
   topo: {
     label: 'Topo',
     base: ['topo'],
     reference: [],
     hillshade: 'none',
+    theme: 'light',
   },
   lidar: {
     label: 'LiDAR',
     base: ['lidarBase'],
     reference: [],
     hillshade: 'lidar',
+    theme: 'dark',
   },
   relief: {
     label: 'Relief',
     base: [],
     reference: [],
     hillshade: 'full',
+    theme: 'light',
   },
 };
 

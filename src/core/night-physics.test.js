@@ -155,7 +155,7 @@ test('180 deg wind reversal flips the barrier-swirl handedness', () => {
   for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) psi[y * 8 + x] = x * 0.1;
   const ctx = {
     psi, mpp: 10, width: 8, height: 8,
-    mag: 1, dotUp: 0.1, ux: 1, uy: 0, swirlX: 0, swirlY: 0,
+    mag: 1, dotUp: 0.1, ux: 1, uy: 0, windSpeedMs: 2, swirlX: 0, swirlY: 0,
   };
   ctx.sx = 0.1; ctx.sy = 0.995;
   assert.ok(barrierSwirl(4, 4, idx(4, 4, 8), ctx), 'east wind sheds');

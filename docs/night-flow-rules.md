@@ -25,8 +25,8 @@ below are the contract.
   is untouched by this floor.
 - Consequence (measured, 3 mph prevailing wind at 20:00): the wind must NOT
   lift the whole windward side. Before the floor fix the windward side was
-  27% upslope; after, 15% up / 84% down. Draw-seed particles climb ≤ 2 m
-  over a 60 s sim at 3 mph (median 0).
+  27% upslope; after, 11% up / 88% down (with the §4 boundary-layer slice).
+  Draw-seed particles climb ≤ 2 m over a 60 s sim at 3 mph (median 0).
 
 ## 3. Continuous curved drainage (`src/core/drainage-field.js`)
 The old binary `LANDFORM.DRAW` channelization boundary is **gone**. One
@@ -55,7 +55,9 @@ WeakMap-cached field per TerrainPatch drives every night pixel:
 
 ## 4. Ridge shelter (lee side) — `src/core/synoptic-shelter.js`
 Shelter chain, in order: tangent-plane projection around spurs (18..35°),
-landform-class shelter, steep-lee attenuation, cold-pool hold-down.
+landform-class shelter, ground boundary-layer slice, barrier-wake /
+steep-lee attenuation (stronger wins), windward stagnation, cold-pool
+hold-down.
 - Ridge: `mag *= 1.05 + 0.15 · clamp01(tpiBroad/20)`.
 - Saddle Venturi: `mag *= 1.05 + 0.20 · align²` only where the saddle has
   an axis (`aspect ≥ 0`) — flat saddle centers get no boost.
@@ -64,8 +66,26 @@ landform-class shelter, steep-lee attenuation, cold-pool hold-down.
   the most shelter, upper gullies keep more of the prevailing wind. The
   −drive term is strictly 0 in daytime, so a sunlit draw never gains extra
   wind.
+- Ground boundary layer: `w.windSpeedMs` is the ridgetop / free-stream
+  ambient wind; everywhere outside RIDGE / SADDLE the ground feels a
+  roughness slice `mag *= 0.58 + 0.42 · clamp01(rsp)` — exposed crests
+  ~100%, mid-slopes ~79%, lower slopes ~62% — applied before the
+  lee / wake blocking below.
+- Barrier wake (`src/core/wind-shadow.js`): a per-pixel upwind raymarch
+  (out to 800 m, progressive 1→2→4 px stepping) tracks the peak horizon
+  tangent `tanMax`; smoothstep over `tanMax` 0.06→0.28 (~3.5°–16°) gives
+  `windShadow ∈ [0,1]`. Deep wake attenuates to ~15% of the wind
+  (`WAKE_CUT = 0.85`). The RIDGE crest band is **exempt** — the crest IS the
+  barrier and pokes above its own wake, so exposed crests keep full speed
+  while everything below it feels the shadow. Cached per
+  `(patch, rounded windFromDeg)`.
 - Lee: threshold `LEE_DOT = −0.35` on dot(synoptic, uphill), max cut
-  `LEE_MAX_CUT = 0.6`. Ridge exposure beats draw shelter.
+  `LEE_MAX_CUT = 0.78`. The wake and the lee cut **overlap** on steep faces
+  turned away from the wind; the stronger attenuation wins (`max`), never a
+  product (a product would double-count). Ridge exposure beats draw shelter.
+- Windward stagnation: a face turned head-on into the wind (`dotUp > 0.55`)
+  and steep (`slope > 30°`) slows the air that piles against it,
+  `mag *= 1 − 0.30 · head · face`.
 - Pool hold-down: `mag *= 1 − POOL_HOLD · pool`, `POOL_HOLD = 0.55`, only
   when drive < 0.
 
@@ -78,7 +98,9 @@ landform-class shelter, steep-lee attenuation, cold-pool hold-down.
 - Leeward bias: `leeW = clamp01((0.20 − dotUp) / 0.55)` — full shed on
   faces turned away from the wind, zero on windward noses (dotUp ≥ 0.20).
   A crest sheds downwind, not identically on both sides.
-- Shed rate `min(1.2, 0.40 · mag · cross · leeW)` m/s cap.
+- Shed rate `min(1.2, 0.45 · windSpeedMs, 0.40 · mag · cross · leeW)` m/s
+  cap — the shed never exceeds 45% of the free wind, so light air sheds
+  light eddies and calm air sheds nothing.
 - Handedness is wind-direction-aware: `hand = sign(sx·dpx + sy·dpy)` across
   the potential gradient, so reversing the wind 180° reverses the eddy
   rotation. Potential-gradient gain `gain = 14`.
@@ -120,16 +142,18 @@ air out of the bottom **briefly**, then the denser pool re-holds it down.
   delta since the last solve, clamped 0..0.5 s. The **first frame of a
   session has no previous solve — dt stays 0** instead of jumping.
 - Measured transient at 20:00/9 mph: fresh pool drains the bottom at
-  1.29 m/s → sustained shear holds it at 1.28 (the pool resists) → calm
-  rebuilds to 1.39 → wind returns, the bottom drops back to 1.28. That is
+  1.13 m/s → sustained shear holds it at 1.10 (the pool resists) → calm
+  rebuilds to 1.39 → wind returns, the bottom drops back to 1.10. That is
   the entrainment phase, by design.
 
 ## 7. The physical rule the whole night flow serves
 **At night the wind does not reach the canyon bottoms when ridges stand on
-top.** Measured at 20:00/9 mph/165°:
-- ridge crests 4.05 m/s, along-wind alignment 0.98;
-- open slopes 3.39 m/s, alignment 0.97;
-- draw bottoms 1.17 m/s, along-wind 0.28 (that motion is drainage, not the
+top.** Measured at 20:00/9 mph/165° (with the barrier wake active):
+- ridge crests 3.89 m/s, along-wind alignment 0.98 (the exempt crest band
+  keeps full speed; its shadowed lee flank rides the lee rule);
+- open slopes 2.18 m/s, alignment 0.90 (a third of them sit in the ridge
+  wake and run calm);
+- draw bottoms 1.09 m/s, along-wind 0.09 (that motion is drainage, not the
   prevailing wind);
 - 51% of draw bottoms sit in the ridge lee (higher ground windward within
   400 m).
@@ -140,8 +164,8 @@ it down-valley (§3). Any change that makes bottoms "windy" at night breaks
 this rule.
 
 ## 8. Regression reference numbers (20:00, clear, from 165°)
-- 3 mph: 15% up / 84% down; draw seeds climb ≤ 2 m (median 0).
-- 9 mph: 35% up / 65% down; open-slope particles may climb (5% > 100 m).
+- 3 mph: 11% up / 88% down; draw seeds climb ≤ 2 m (median 0).
+- 9 mph: 33% up / 67% down; open-slope particles may climb (3% > 100 m).
 - Deep-draw axis alignment 0.86; barrier curl mean 0.010 / max 0.116 1/s.
 - Calm (0 mph): 0% up / 99% down — drainage owns everything.
 - Adversarial suite (`night-physics.test.js`): ridge crest pool stays 0
@@ -150,7 +174,13 @@ this rule.
   wind; deep draw shelters more than upper draw; 180° wind reversal flips
   swirl handedness; V-canyon flow curves continuously with zero centerline
   jitter and a coherent 0.7 m/s floor creek.
-- `node --test src` must be 121/121 before pushing.
+- `node --test src` must be 165/165 before pushing.
+- Daytime suite (Commit 5): `wind-shadow.test.js` (ridge shields lee <25%,
+  crest exposed, 180° flip), `ascent-field.test.js` (cool-side suction toward
+  heat, night exact zeros), `turbulence-puffs.test.js` (zero weight → zero
+  puffs, circular rotor loop, parting orbit), and the `wind-field.test.js`
+  north-face split (sunlit upslope / shaded drain + cross-creek suction /
+  rotor + deceleration under opposing wind).
 
 ## 9. Determinism rules for tests
 The pool is stateful, so any test that compares two fields exactly must
@@ -168,3 +198,29 @@ Terrarium z12 tiles over the bounds above, stitched at 512; date
 (the lift→re-hold cycle), `diag-bottom-wind.mjs` (ridge-vs-bottom wind and
 lee fraction). Run with `node tools/diag/<script>.mjs`; each resets the
 cold pool between solves so numbers are reproducible.
+
+## 11. Daytime ascent — the "easy road to the sky"
+Night is untouched: `bandK = 0` below −TWILIGHT_DEG gives exactly the
+night branch above (drainMs = katMs, floorBase = 0.25, ascent field all
+zero). Daytime adds:
+- **Diffuse sky radiation**: lit pixels add `0.20 · sin(sun.altitudeRad) ·
+  solarFactor` before the soft knee, so shaded-but-bright facets still read
+  warm. `sun.altitudeRad` falls back to `altitudeDeg · π/180` for hand-built
+  test suns.
+- **Daytime shade drainage**: shaded daytime pixels keep drive < 0 but run
+  at `SHADE_MS = 1.3` m/s (blended katMs → 1.3 across the twilight band)
+  with a minimal slope floor `SHADE_FLOOR = 0.02` — a gentle creep, not the
+  night's 0.25-floor drainage.
+- **Anabatic strength**: `THERMAL_COUPLING.ms = 2.4` (was 2.2, originally
+  1.6).
+- **Slope leverage**: the daytime drive uses `upSlope =
+  clamp01(slopeDeg / 26)^0.72`, not raw `slopeSin` — flat ground gets 0,
+  15° gets ~0.67, 21° ~0.85 — so steep sunny walls run ~4.4 mph upslope
+  and grazing sunlit slopes ~2.8–4.2 mph at noon, holding against a 5 mph
+  prevailing wind. The night branch keeps `floorRamp + slopeSin`.
+- **Ascent field** (`src/core/ascent-field.js`, pure, WeakMap-cached
+  `zBroad`): heated pixels bend upslope up to 28% toward
+  `+∇heatSmooth(~300 m) + ∇zBroad(~240 m)`; cool pixels (`coolWeight =
+  clamp01(1 − drive·1.4)`) get cross-creek suction (≤ 0.9 m/s at full
+  contrast) along `+∇heatSmooth`, scaled by thermScale. Night fast path:
+  `max(drive) ≤ 0` → exact zeros.

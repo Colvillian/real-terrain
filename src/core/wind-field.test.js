@@ -7,6 +7,8 @@ import { makeTerrainPatch, synthElevation } from '../core/terrain.js';
 import { analyzeLandforms, LANDFORM } from '../core/landforms.js';
 import { computeShadowMask } from '../core/shadow-cast.js';
 import { computeWindField, DEFAULT_WEATHER, THERMAL_COUPLING } from './wind-field.js';
+import { computeAscentField } from './ascent-field.js';
+import { computeFlowDiagnostics } from './flow-diagnostics.js';
 
 // A plane rising to the NORTH: uphill = north, surface faces the southern sun.
 // Elevation 2 m per pixel row (y grows south), mpp = 10.
@@ -84,10 +86,12 @@ test('met convention: 270 deg blows east (+vx), 0 deg blows south (+vy grid)', (
     width: 8, height: 8, metersPerPixel: 10,
     elevation: new Float32Array(64).fill(100),
   });
+  // Flat ground: rsp = 0.5, so the boundary-layer slice is 0.58 + 0.42·0.5
+  // = 0.79 of the free-stream — direction is the contract, not full speed.
   const west = computeWindField(flat, { sun: NIGHT_SUN, weather: { windFromDeg: 270, windSpeedMs: 5 } });
-  assert.ok(west.vx[0] > 4.9 && Math.abs(west.vy[0]) < 1e-6, '270 -> +vx');
+  assert.ok(west.vx[0] > 3.9 && Math.abs(west.vy[0]) < 1e-6, '270 -> +vx');
   const north = computeWindField(flat, { sun: NIGHT_SUN, weather: { windFromDeg: 0, windSpeedMs: 5 } });
-  assert.ok(north.vy[0] > 4.9 && Math.abs(north.vx[0]) < 1e-6, '0 -> southward (+vy grid)');
+  assert.ok(north.vy[0] > 3.9 && Math.abs(north.vx[0]) < 1e-6, '0 -> southward (+vy grid)');
 });
 
 test('daytime sunlit slopes drive upslope; clear nights drain downslope', () => {
@@ -168,29 +172,88 @@ test('precomputed shadow/landforms are reused and match lazy computation', () =>
 
 test('light wind keeps thermals alive; storm wind washes them to the floor', () => {
   const MPH = 0.44704;
-  const C = 16 * 32 + 16; // interior pixel: NONE class, unit synoptic exposure
-  // Wind from the south blows upslope the north-rising plane; at the interior
-  // pixel the northward (−vy) component is exactly thermal + wind push.
+  const C = 16 * 32 + 16; // interior pixel: NONE class
+  // The ground boundary layer gives C a fixed slice of the free-stream:
+  // blF = 0.58 + 0.42·rsp[C]. Wind from the south blows upslope the
+  // north-rising plane; the northward (−vy) component is thermal + wind push.
+  const blF = 0.58 + 0.42 * analyzeLandforms(plane).rsp[C];
   const south = (s) => computeWindField(plane, {
     sun: SOUTH_SUN, weather: { cloudCover: 0.05, windSpeedMs: s, windFromDeg: 180 },
   });
   const T = -south(0).vy[C]; // thermal alone, full strength
   assert.ok(T > 0.3, `thermals exist in calm air (${T})`);
-  // A 4 mph breeze is below the calm threshold: the thermal survives intact.
+  // Aligned streams combine by the blended root-sum-square cap, never the
+  // linear sum: 4 mph thermal + 5 mph wind reads ~6.4, not 9.
+  const wash = (s) => { const k = Math.max(0, Math.min(1, (s - THERMAL_COUPLING.calmMs) / (THERMAL_COUPLING.washMs - THERMAL_COUPLING.calmMs))); return k * k * (3 - 2 * k); };
+  const trim = (s) => T * (1 - (1 - THERMAL_COUPLING.floor) * wash(s));
+  // A 4 mph breeze is below the calm threshold: thermal intact, RSS cap on.
   const breeze = -south(4 * MPH).vy[C];
-  assert.ok(Math.abs(breeze - (T + 4 * MPH)) < 1e-3,
-    `breeze keeps the full thermal (${breeze} vs ${T + 4 * MPH})`);
-  // A 9 mph prevailing breeze overtakes the thermals: the drive term is
-  // trimmed toward (but never below) the coupling floor.
+  assert.ok(Math.abs(breeze - Math.hypot(trim(4 * MPH), blF * 4 * MPH)) < 1e-3,
+    `breeze sums by RSS (${breeze} vs ${Math.hypot(trim(4 * MPH), blF * 4 * MPH)})`);
+  // A 9 mph prevailing breeze overtakes the thermals but stays under the
+  // linear sum — the aligned cap holds the gust down.
   const gale = -south(9 * MPH).vy[C];
-  assert.ok(gale < T + 9 * MPH - 0.01 && gale > THERMAL_COUPLING.floor * T + 9 * MPH,
-    `prevailing wind overtakes the thermal (${gale})`);
+  assert.ok(Math.abs(gale - Math.hypot(trim(9 * MPH), blF * 9 * MPH)) < 1e-3,
+    `gale sums by RSS (${gale})`);
+  assert.ok(gale < T + blF * 9 * MPH - 0.01, `aligned cap beats the linear sum (${gale})`);
   // A 20 mph storm keeps only the coupling floor fraction of the thermal.
   const storm = -south(20 * MPH).vy[C];
-  assert.ok(Math.abs(storm - (THERMAL_COUPLING.floor * T + 20 * MPH)) < 0.01,
+  assert.ok(Math.abs(storm - Math.hypot(trim(20 * MPH), blF * 20 * MPH)) < 0.01,
     `storm washes thermals to the floor (${storm})`);
   // The scalar drive field is wind-independent.
   assert.deepEqual(south(0).thermalDrive, south(20 * MPH).thermalDrive);
+});
+
+test('daytime north face: sunlit upper upslopes, shaded lower drains + sucks cross-creek', () => {
+  // Plane rising north at 16 m/row with a +320 m wall on rows 20-23; a 45 deg
+  // south sun shadows rows 15-19 behind it. mpp 40 keeps the 300 m
+  // heat-smoothing radius at ~8 px so the seam stays sharp.
+  const p = makeTerrainPatch({
+    bounds: [[-1, -1], [1, -1], [1, 1], [-1, 1]],
+    width: 40, height: 40, metersPerPixel: 40,
+    elevation: (() => {
+      const e = new Float32Array(40 * 40);
+      for (let y = 0; y < 40; y++) for (let x = 0; x < 40; x++) {
+        e[y * 40 + x] = 100 + (31 - y) * 16 + (y >= 20 && y <= 23 ? 320 : 0);
+      }
+      return e;
+    })(),
+  });
+  const sun = { altitudeDeg: 45, azimuthDeg: 180, vector: [0, -Math.SQRT1_2, Math.SQRT1_2] };
+  const w = { cloudCover: 0.05, windSpeedMs: 0 };
+  const f = computeWindField(p, { sun, shadow: computeShadowMask(p, sun.vector), weather: w });
+  const band = (rows, sel) => {
+    let s = 0;
+    for (const y of rows) for (let x = 0; x < 40; x++) s += sel(y * 40 + x);
+    return s / (rows.length * 40);
+  };
+  // Shaded band is the wall's north face (rows 15-19); crest and south face
+  // stay sunlit. Row 19 sits at the seam where cross-creek suction still
+  // overpowers the weak drainage, so drains are checked on rows 15-18.
+  const up = [2, 4, 6, 8, 10, 12, 14], lo = [15, 16, 17, 18];
+  assert.ok(band(up, (i) => f.thermalDrive[i]) > 0.2, 'sunlit upper heats');
+  assert.ok(band(lo, (i) => f.thermalDrive[i]) < -0.05, 'shaded lower drains');
+  assert.ok(band(up, (i) => -f.vy[i]) > 0, 'upper flows upslope');
+  assert.ok(band(lo, (i) => -f.vy[i]) < 0, 'lower flows downslope');
+  // Cross-creek suction on the shaded rows points north at the heated upper.
+  // The ridge separates the basins: south of the wall is another drainage, so
+  // its heat does not enter this side's smoothing window.
+  const d2 = Float32Array.from(f.thermalDrive);
+  for (let i = 20 * 40; i < d2.length; i++) d2[i] = 0;
+  const a = computeAscentField(p, d2, 1);
+  assert.ok(band(lo, (i) => a.suctY[i]) < -0.05, 'suction toward the heat');
+  // The seam between the two streams parts: positive divergence band.
+  assert.ok(computeFlowDiagnostics(f).stats.maxParting > 0.05, 'split seam parts');
+  // An 8 mph north wind meeting the upper upslope stalls it: rotor +
+  // deceleration. (Thermals now leverage the full slope ramp, so the
+  // collision needs a real opposing wind, not a whisper.)
+  const g = computeWindField(p, {
+    sun, shadow: computeShadowMask(p, sun.vector),
+    weather: { cloudCover: 0.05, windSpeedMs: 8 * 0.44704, windFromDeg: 0 },
+  });
+  assert.ok(band(up, (i) => g.speed[i]) < 0.75 * band(up, (i) => f.speed[i]),
+    'opposing wind decelerates the thermal');
+  assert.ok(computeFlowDiagnostics(g).stats.maxRotor > 0.2, 'collision stalls into a rotor');
 });
 
 test('DEFAULT_WEATHER exposes the documented SI defaults', () => {

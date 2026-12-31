@@ -18,6 +18,7 @@ import { boxMean } from './grid-filters.js';
 export const SWIRL = {
   k: 0.40,            // shed rate: wind speed x barrier-crossing fraction
   max: 1.2,           // m/s cap on the shed eddy speed
+  windCap: 0.45,      // shed never exceeds this fraction of the free wind
   radiusM: 60,        // band-pass potential radius (fine side)
   broadRadiusM: 120,  // band-pass potential radius (broad side)
   gain: 14,           // potential-gradient -> eddy-speed gain
@@ -42,7 +43,7 @@ export function buildSwirlPotential(elevation, width, height, mpp) {
 
 // Sheds the eddy at pixel (x, y) into ctx.swirlX/swirlY; returns false when
 // the pixel sheds nothing (flat ground, grazing flow, windward nose). ctx
-// carries { psi, mpp, width, height, sx, sy, mag, dotUp, ux, uy }.
+// carries { psi, mpp, width, height, sx, sy, mag, dotUp, ux, uy, windSpeedMs }.
 export function barrierSwirl(x, y, i, ctx) {
   const { psi, mpp, width, height, sx, sy, mag, dotUp, ux, uy } = ctx;
   const synMag = Math.hypot(sx, sy);
@@ -54,7 +55,9 @@ export function barrierSwirl(x, y, i, ctx) {
   // windward noses — a crest sheds downwind, not identically on both sides.
   const leeW = clamp01((SWIRL.leeDot - dotUp) / SWIRL.leeSpan);
   if (leeW <= 0) return false;
-  const shed = Math.min(SWIRL.max, SWIRL.k * mag * cross * leeW);
+  // Shed cap scales with the free wind: light air sheds light eddies.
+  const cap = Math.min(SWIRL.max, SWIRL.windCap * ctx.windSpeedMs);
+  const shed = Math.min(cap, SWIRL.k * mag * cross * leeW);
 
   const xl = x > 0 ? x - 1 : x, xr = x < width - 1 ? x + 1 : x;
   const yu = y > 0 ? y - 1 : y, yd = y < height - 1 ? y + 1 : y;
@@ -67,7 +70,7 @@ export function barrierSwirl(x, y, i, ctx) {
   let swirlX = hand * shed * dpy * SWIRL.gain;
   let swirlY = -hand * shed * dpx * SWIRL.gain;
   const sm = Math.hypot(swirlX, swirlY);
-  if (sm > SWIRL.max) { swirlX *= SWIRL.max / sm; swirlY *= SWIRL.max / sm; }
+  if (sm > cap) { swirlX *= cap / sm; swirlY *= cap / sm; }
   ctx.swirlX = swirlX; ctx.swirlY = swirlY;
   return true;
 }

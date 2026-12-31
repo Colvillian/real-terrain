@@ -97,6 +97,7 @@ function render() {
   const field = flowField(date, { sun, shadow, weather });
   const diag = computeFlowDiagnostics(field);
   field.turbulence = diag.turbulence; // wobble map read by the particle loop
+  field.rotor = diag.rotor; field.parting = diag.parting; // puff spawn maps
 
   // Ground wash: Shadows and Heat are mutually exclusive — exactly one raster
   // layer lives at a time, swapped within the same frame (no blank flicker).
@@ -122,7 +123,7 @@ function render() {
   }
   const ms = performance.now() - t0;
 
-  viewport.setFlowField(field, patch.bounds);
+  viewport.setFlowField(field, patch.bounds, patch.elevation);
   // Thermal plumes ride the same coupled wind solve the ground flow uses.
   viewport.setThermalField(field);
   // Aloft canopy: terrain layer is WeakMap-cached per patch, so a weather
@@ -188,6 +189,7 @@ wireWashControls(hud, layers, {
     if (layers.zones) {
       viewport.setOverlayLayerOpacity('flow-zones', Number(hud.opacity.value) / 100);
     }
+    viewport.setFlowPuffOpacity(Number(hud.opacity.value) / 100);
   },
 });
 
@@ -224,6 +226,7 @@ wireBasemapControls(hud.basemaps, (id) => viewport.setBasemap(id));
 weather.windSpeedMs = Number(hud.wind.value) * MPH;
 const wash0 = activeWash();
 if (wash0) viewport.setOverlayLayerOpacity(wash0, Number(hud.opacity.value) / 100);
+viewport.setFlowPuffOpacity(Number(hud.opacity.value) / 100);
 render();
 window.addEventListener('resize', () => viewport.resize());
 
