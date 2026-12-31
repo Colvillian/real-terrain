@@ -35,6 +35,8 @@ const KICK = 3.0;              // 1/s: tangential deflect kick per impact unit
 const CURL_AMP = 0.45;         // m/s: cross-flow curl amplitude at impact = 1
 const CURL_FREQ = 7.0;         // rad/s: curl oscillation frequency
 const GOLDEN_ANGLE = 2.39996323;
+const WEAVE_AMP = 1.5;         // m/s: ambient cross-flow oscillation amplitude
+const WEAVE_FREQ = 1.6;        // rad/s: weave frequency
 
 function nextRandom(pool) {
   pool._seed = (pool._seed * 1664525 + 1013904223) >>> 0;
@@ -115,6 +117,15 @@ export function stepAloft(pool, aloft, dtSec, opts = {}) {
     const vy = sampleBilinear(aloft.avy, width, height, px, py) + pool.defY[i];
     const sp = Math.hypot(vx, vy);
     pool.speed[i] = sp;
+    // Ambient cross-flow weave: needles aligned with the flow slide along
+    // their own axis (invisible motion), so a gentle lateral oscillation
+    // makes the drift legible.
+    let weaveX = 0, weaveY = 0;
+    if (sp > 1e-9) {
+      const w = Math.sin(WEAVE_FREQ * pool._time + i * GOLDEN_ANGLE) * WEAVE_AMP;
+      weaveX = (-vy / sp) * w;
+      weaveY = (vx / sp) * w;
+    }
 
     // Slow settle toward the bridging envelope; a touch faster on the leeward
     // side (flow moving away from high ground) for a natural hover sag.
@@ -156,8 +167,8 @@ export function stepAloft(pool, aloft, dtSec, opts = {}) {
     pool.defX[i] *= defDecay;
     pool.defY[i] *= defDecay;
 
-    pool.x[i] += (vx + curlX) * dtSec * speedScale * invX;
-    pool.y[i] += (vy + curlY) * dtSec * speedScale * invY;
+    pool.x[i] += (vx + curlX + weaveX) * dtSec * speedScale * invX;
+    pool.y[i] += (vy + curlY + weaveY) * dtSec * speedScale * invY;
     pool.age[i] += dtSec;
 
     if (
