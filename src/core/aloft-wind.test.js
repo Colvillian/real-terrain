@@ -32,9 +32,10 @@ test('envelopeZ rides the ridge line and stays up over holes', () => {
   const aloft = getAloftField(patch, EAST);
   const mid = (y) => y * W;
   const clear = (x) => aloft.envelopeZ[mid(60) + x] - patch.elevation[mid(60) + x];
-  // Crest of ridge 1 at x=30: the wind rides the ~8 m hover above the rock.
+  // Crest of ridge 1 at x=30: the wind rides the ~4 m hover above the rock
+  // (within ~50 ft of the ridge line, the user contract).
   const crestClear = clear(30);
-  assert.ok(crestClear >= 6 && crestClear <= 10, `crest ride ${crestClear} m`);
+  assert.ok(crestClear >= 2 && crestClear <= 5, `crest ride ${crestClear} m`);
   // Narrow draw at x=60 (20 m wide): the 220 m window bridges it, so the
   // envelope stays UP at rim height — the wind never falls into the draw.
   const drawClear = clear(60);

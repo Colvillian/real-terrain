@@ -20,8 +20,9 @@ export const PLUME_CAP = PLUME_BASE * 2; // pool allocated once at the 2.0x ceil
 
 const SEED_DRIVE = 0.18;   // thermalDrive above which a cell can seed a plume
 const RISE_MS = 1.2;       // m/s climb at strength 1 (scaled by speedScale)
-const SHEAR_M = 70;        // m below the envelope where canopy shear begins
-const CAP_M = 30;          // m above the envelope the top may still climb
+const SHEAR_M = 45;        // m below the envelope where canopy shear begins
+const CAP_M = 15;          // m above the envelope the top may still climb
+const MAX_CLIMB_M = 100;   // m above its own ground: columns stay a few hundred ft
 const CANOPY_CALM = 0.4;   // m/s: below this the column stands vertical
 const MAX_AGE = 26;        // s: plume lifetime before it respawns
 const DECAY_RATE = 0.5;    // 1/s strength decay once the base drive dies
@@ -124,9 +125,11 @@ export function stepPlumes(pool, env, dtSec, opts = {}) {
     vx += (sampleBilinear(aloft.avx, width, height, px, py) - vx) * w;
     vy += (sampleBilinear(aloft.avy, width, height, px, py) - vy) * w;
 
-    // Top-out above the envelope: the head shears away and the column decays.
+    // Top-out: above the envelope or above its own climb cap the head shears
+    // away and the column decays. The climb cap keeps thermals to a few
+    // hundred feet even where the envelope bridges high over a hole.
     let vz = RISE_MS * pool.strength[i];
-    if (pool.z[i] >= envZ + CAP_M) {
+    if (pool.z[i] >= envZ + CAP_M || pool.z[i] - pool.ground[i] >= MAX_CLIMB_M) {
       vz = 0;
       pool.strength[i] -= SHEAR_DECAY * dtSec;
       if (pool.strength[i] <= 0) { respawn(pool, i, env); continue; }

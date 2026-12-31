@@ -6,8 +6,9 @@ import {
 import { makeTerrainPatch } from './terrain.js';
 
 // Flat 600 m plateau at 1000 m ASL, 61x61 at mpp 10. One heated cell bump in
-// the drive field seeds plumes at the centre; the envelope sits 150 m up.
-const W = 61, H = 61, MPP = 10, GROUND = 1000, ENV = GROUND + 150;
+// the drive field seeds plumes at the centre; the envelope sits 80 m up so the
+// shear band (env-45..env+15) crosses the climb before the 100 m climb cap.
+const W = 61, H = 61, MPP = 10, GROUND = 1000, ENV = GROUND + 80;
 function flatPatch() {
   const elev = new Float32Array(W * H).fill(GROUND);
   return makeTerrainPatch({
@@ -77,7 +78,8 @@ test('canopy wind shears the top downwind and caps it at the envelope', () => {
     }
   }
   assert.ok(drifted > 0, `sheared downwind: ${drifted} samples`);
-  assert.ok(maxZ <= ENV + 30 + 6, `top capped above the envelope: ${maxZ} <= ${ENV + 36} (one step of overshoot)`);
+  assert.ok(maxZ <= ENV + 15 + 6, `top capped above the envelope: ${maxZ} <= ${ENV + 21} (one step of overshoot)`);
+  assert.ok(maxZ <= GROUND + 100 + 6, `climb cap holds columns short: ${maxZ} <= ${GROUND + 106}`);
 });
 
 test('dead ground drive leaves no live plumes', () => {
