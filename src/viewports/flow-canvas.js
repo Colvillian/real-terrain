@@ -64,6 +64,7 @@ export class FlowCanvas {
     this.field = null;
     this.visible = false;
     this._puffs = map ? new TurbulencePuffs({ map }) : null;
+    this._puffsOn = false; // vector seams own the collision/parting read
     this._onFrame = onFrame ?? null;
     this._raf = 0;
     this._last = 0;
@@ -93,7 +94,7 @@ export class FlowCanvas {
 
   setVisible(visible) {
     this.visible = visible;
-    this._puffs?.setVisible(visible);
+    this._puffs?.setVisible(visible && this._puffsOn);
     if (visible) this._maybeStart();
     else this._stop();
   }
@@ -133,8 +134,7 @@ export class FlowCanvas {
       activeCount: this._active, trailEvery: 15, // ~0.5 s ribbon: sleek, not cometary
     });
     this._draw();
-    this._puffs?.step(dt);
-    this._puffs?.draw();
+    if (this._puffsOn) { this._puffs?.step(dt); this._puffs?.draw(); }
     if (this._onFrame) this._onFrame();
     this._raf = requestAnimationFrame(this._tick);
   }

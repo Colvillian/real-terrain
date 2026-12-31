@@ -21,6 +21,7 @@ import { wireDensity } from './hud/density.js';
 import { hud } from './hud/refs.js';
 import { getAloftField } from './core/aloft-wind.js';
 import { getRidgeSkeleton } from './core/ridge-skeleton.js';
+import { extractFlowSeams } from './core/flow-seams.js';
 
 // Real mountain test box (Kettle Crest / NE WA). Easy to swap.
 export const DEFAULT_BOUNDS = { west: -118.42, south: 48.62, east: -118.32, north: 48.69 };
@@ -129,6 +130,9 @@ function render() {
   const ms = performance.now() - t0;
 
   viewport.setFlowField(field, patch.bounds, patch.elevation);
+  // Vector seams ride the same solve: magenta collision seams and blue
+  // parting seams, skeleton-guided for continuity, drawn whenever Flow is on.
+  viewport.setFlowSeams(extractFlowSeams(patch, diag, getRidgeSkeleton(patch)));
   // Thermal plumes ride the same coupled wind solve the ground flow uses.
   viewport.setThermalField(field);
   // Aloft canopy: terrain layer is WeakMap-cached per patch, so a weather
@@ -197,6 +201,7 @@ wireWashControls(hud, layers, {
     }
     viewport.setFlowPuffOpacity(Number(hud.opacity.value) / 100);
     viewport.setRidgesOpacity(Number(hud.opacity.value) / 100);
+    viewport.setFlowSeamOpacity(Number(hud.opacity.value) / 100);
   },
 });
 
@@ -235,6 +240,7 @@ const wash0 = activeWash();
 if (wash0) viewport.setOverlayLayerOpacity(wash0, Number(hud.opacity.value) / 100);
 viewport.setFlowPuffOpacity(Number(hud.opacity.value) / 100);
 viewport.setRidgesOpacity(Number(hud.opacity.value) / 100);
+viewport.setFlowSeamOpacity(Number(hud.opacity.value) / 100);
 render();
 window.addEventListener('resize', () => viewport.resize());
 

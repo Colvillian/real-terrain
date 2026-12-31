@@ -7,6 +7,7 @@ import { ThermalPlumes } from './thermal-plumes.js';
 import { BasemapStack } from './basemap-stack.js';
 import { ContourLayer } from './contour-layer.js';
 import { RidgeSkeleton } from './ridge-skeleton.js';
+import { FlowSeams } from './flow-seams.js';
 
 // MapLibre GL JS viewport implementation.
 // ALL MapLibre-specific code lives in this file and nowhere else.
@@ -29,6 +30,8 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._ridges = null;        // RidgeSkeleton, created on first setRidgeSkeleton
     this._ridgesVisible = false; // Ridges HUD pill defaults off
     this._ridgeOpacity = 0.56;  // shared Opacity slider default
+    this._seamOpacity = 0.56;   // shared Opacity slider default
+    this._flowVisible = true;   // Flow pill defaults on; seams follow it
     this._hillshadeDir = null;  // sun-synced illumination direction (deg)
     this.map = new maplibregl.Map({
       container,
@@ -110,6 +113,7 @@ export class MapLibreAdapter extends ViewportAdapter {
     if (!this._basemaps) return;
     this._basemaps.set(id);
     this._flowSource.setBasemapTheme(this._basemaps.theme);
+    this._seams?.setBasemapTheme(this._basemaps.theme);
     if (this._ready) this._reorder();
   }
 
@@ -148,11 +152,26 @@ export class MapLibreAdapter extends ViewportAdapter {
   }
 
   setFlowVisible(visible) {
+    this._flowVisible = visible;
     this._flowSource.setVisible(visible);
+    this._seams?.setVisible(visible);
   }
 
   setFlowPuffOpacity(opacity) {
     this._flowSource.setPuffOpacity(opacity);
+  }
+
+  // Collision & parting vector seams: magenta rotors, blue partings, visible
+  // whenever Flow is on; data from core/flow-seams.js, opacity shared slider.
+  setFlowSeams(seams) {
+    this._seams = this._seams ?? new FlowSeams({ map: this.map, patch: this.patch });
+    this._seams.setSeams(seams);
+    this._seams.setVisible(this._flowVisible);
+    this._seams.setOpacity(this._seamOpacity);
+  }
+
+  setFlowSeamOpacity(opacity) {
+    this._seamOpacity = opacity; this._seams?.setOpacity(opacity);
   }
 
   // Density slider: scales the active particle count (pool pre-allocated).
@@ -250,6 +269,7 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._envDebug?.destroy();
     this._plume?.destroy();
     this._ridges?.destroy();
+    this._seams?.destroy();
     this.map.remove();
   }
 
@@ -259,5 +279,6 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._envDebug?.resize();
     this._plume?.resize();
     this._ridges?.resize();
+    this._seams?.resize();
   }
 }
