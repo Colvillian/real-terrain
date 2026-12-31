@@ -30,7 +30,7 @@ const COLLIDE_CLEAR = 50;      // m: clearance where wall collision begins
 const IMPACT_DOT = 0.12;       // head-on threshold: dot(v, uphill)
 const IMPACT_RISE = 5.0;       // 1/s: impact approach rate while colliding
 const IMPACT_DECAY = 1.2;      // 1/s: impact decay when clear of the wall
-const SKIM_LIFT = 12;          // m: z floor above ground during a collision
+const SKIM_LIFT = 3;           // m: z floor above ground during a collision
 const KICK = 3.0;              // 1/s: tangential deflect kick per impact unit
 const CURL_AMP = 0.45;         // m/s: cross-flow curl amplitude at impact = 1
 const CURL_FREQ = 7.0;         // rad/s: curl oscillation frequency

@@ -130,8 +130,8 @@ function scene(label, hour, mph) {
   console.log(`particles: ${samples} samples  valley clearance min ${vcMin.toFixed(0)}  p5 ${vcP5.toFixed(0)}  p50 ${vcP50.toFixed(0)} m`);
   console.log(`          max impact ${maxImpact.toFixed(2)}  max turn ${(maxTurn * 180 / Math.PI).toFixed(1)}°`);
   if (mph > 0) {
-    assert.ok(envMin > 50, `valley envelope bridges ${envMin.toFixed(0)} m > 50 m`);
-    assert.ok(vcP5 > 100, `valley streamers ride ${vcP5.toFixed(0)} m > 100 m AGL (p5; the ${vcMin.toFixed(0)} m min is the impact skim)`);
+    assert.ok(envMin > 15, `valley envelope bridges ${envMin.toFixed(0)} m > 15 m`);
+    assert.ok(vcP5 > 25, `valley streamers ride ${vcP5.toFixed(0)} m > 25 m AGL (p5; the ${vcMin.toFixed(0)} m min is the impact skim)`);
     assert.ok(maxTurn > 0.087, `streamlines curve: max turn ${(maxTurn * 180 / Math.PI).toFixed(1)}° > 5°`);
     assert.ok(maxImpact > 0.35, `wall impact ${maxImpact.toFixed(2)} > 0.35`);
   } else {

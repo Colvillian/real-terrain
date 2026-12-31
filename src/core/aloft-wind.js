@@ -5,10 +5,11 @@
 //  1. envelopeZ (meters ASL): the ridge-bridging canopy. A broad local-max
 //     terrain envelope (slidingMinMax upper envelope over a ~400 m radius)
 //     smoothed with a ~250 m boxMean, floored at the rock, plus a 50 ft
-//     (15 m) ridge-hug offset. Over crests it hugs +15 m above the rock;
-//     across deep valleys and draws it bridges smoothly ~80-130 m above the
-//     creek floor instead of dropping into the hole — the max window never
-//     sees the valley bottom.
+//     (15 m) ridge-hug offset scaled to a quarter — the ceiling rides 75% of
+//     the way down to the rock. Over crests it hugs ~4 m (13 ft) above the
+//     rock; across deep valleys and draws it bridges ~20 m above the creek
+//     floor instead of dropping into the hole — the max window never sees
+//     the valley bottom.
 //  2. avx/avy (m/s): the organic curved aloft velocity. Synoptic ambient wind
 //     in the exact [-sin(from), +cos(from)] met convention, scaled ~1.12x for
 //     aloft exposure and faded smoothly to exactly 0 below 0.4 m/s so calm
@@ -26,7 +27,8 @@ import { resolveWeather } from './wind-field.js';
 const DEG = Math.PI / 180;
 const ENVELOPE_RADIUS_M = 400;  // upper-envelope window radius
 const ENVELOPE_SMOOTH_M = 250;  // boxMean smoothing of the envelope
-const HOVER_AGL = 15.24;        // ridge-hug offset: 50 ft AGL
+const HOVER_AGL = 15.24;        // base ridge hug (50 ft) before the descent scale
+const HUG_SCALE = 0.25;         // canopy rides 75% of the way down to the rock
 const MACRO_RADIUS_M = 220;     // macro-gradient smoothing radius
 const ALOFT_GAIN = 1.12;        // aloft exposure over the ambient wind
 const CALM_MS = 0.4;            // ambient wind below which aloft wind is 0
@@ -45,7 +47,12 @@ function buildTerrainLayer(patch) {
   const { max } = slidingMinMax(elevation, width, height, rEnv);
   const rSm = Math.max(1, Math.round(ENVELOPE_SMOOTH_M / mpp));
   const envelopeZ = boxMean(max, width, height, rSm);
-  for (let i = 0; i < n; i++) envelopeZ[i] = Math.max(envelopeZ[i], elevation[i]) + HOVER_AGL;
+  // Clearance above the rock scaled to a quarter: the ceiling rides 75% of
+  // the way down — crest hug ~4 m (13 ft), valley bridges ~20 m over the floor.
+  for (let i = 0; i < n; i++) {
+    const clear = Math.max(envelopeZ[i], elevation[i]) - elevation[i] + HOVER_AGL;
+    envelopeZ[i] = elevation[i] + clear * HUG_SCALE;
+  }
 
   const rMac = Math.max(1, Math.round(MACRO_RADIUS_M / mpp));
   const macro = boxMean(elevation, width, height, rMac);
