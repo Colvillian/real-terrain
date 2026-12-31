@@ -113,7 +113,7 @@ test('convergence/separation: inward seam converges, outward separates, calm is 
   }
 });
 
-test('rotor fires on warm-meets-cold convergence across the drive seam', () => {
+test('rotor fires on warm-meets-cold convergence and on a pure convergence funnel', () => {
   // Converging flow into a seam where warm (+0.8) meets cool (-0.4) drive:
   // the sign contrast unlocks the convergence term.
   const seam = computeFlowDiagnostics(makeField(
@@ -122,12 +122,21 @@ test('rotor fires on warm-meets-cold convergence across the drive seam', () => {
   ));
   assert.ok(seam.rotor[idx(15, 16)] > 0.2,
     `convergence at the warm/cool seam stalls into a rotor (${seam.rotor[idx(15, 16)]})`);
-  // Same flow, pure warm drive: no sign contrast, no rotor.
+  // Same flow, pure warm drive: no sign contrast, but the pure-convergence
+  // funnel still rolls the meeting air into a rotor (the saddle-col case).
   const warmOnly = computeFlowDiagnostics(makeField(
     (x) => [x < W / 2 ? 1 : -1, 0, 0, 0],
     () => 0.8,
   ));
-  assert.equal(warmOnly.rotor[idx(15, 16)], 0, 'pure warm convergence reads no rotor');
+  assert.ok(warmOnly.rotor[idx(15, 16)] > 0.3,
+    `pure warm convergence funnels into a rotor (${warmOnly.rotor[idx(15, 16)]})`);
+  // Below the funnel gate the same convergence reads no rotor: gentle
+  // piling-up never spawns.
+  const gentle = computeFlowDiagnostics(makeField(
+    (x) => [x < W / 2 ? 0.2 : -0.2, 0, 0, 0],
+    () => 0.8,
+  ));
+  assert.equal(gentle.rotor[idx(15, 16)], 0, 'sub-gate convergence reads no rotor');
 });
 
 test('maps are 0..1 Float32Arrays and stats agree with the maps', () => {

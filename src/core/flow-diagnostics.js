@@ -18,9 +18,12 @@
 //   separation   positive divergence, same treatment.
 //   rotor        collision stall: sumMag = |vT| + |vS|, netMag = |vNet|;
 //                stall = (sumMag − netMag)/sumMag where sumMag > 0.35, else 0.
-//                Fires on opposing collision stall (stall × clash) OR on
-//                warm-meets-cold convergence: conv × a local thermal-drive
-//                sign contrast (hot upslope air meeting shaded drainage).
+//                Fires on opposing collision stall (stall × clash), on
+//                warm-meets-cold convergence (conv × drive-seam contrast),
+//                on seam opposition (warm meets cool across a seam whose two
+//                sides run opposing net flows), or on a pure convergence
+//                funnel — strong convergence alone piles air up and rolls it,
+//                as over a saddle col with no warm/cool seam.
 //   parting      split seams: positive divergence weighted by
 //                1 − clamp01(netMag / 1.8) — fast coherent flow does not
 //                split; zero on uniform slopes (divergence ~ 0).
@@ -35,6 +38,8 @@ const DIV_FULL = 0.08;       // 1/s: divergence magnitude at full intensity
 const SPEED_GATE = 0.5;      // m/s: local speed that fully unlocks conv/sep
 const ROTOR_SUM_MIN = 0.35;  // m/s: |vT| + |vS| below which stall reads 0
 const PARTING_NET = 1.8;     // m/s: net speed where the split weight dies
+const CONV_ROTOR_LO = 0.35;  // convergence where the pure-funnel rotor opens
+const CONV_ROTOR_HI = 0.80;  // convergence at which that rotor is full strength
 export const TURB_SMOOTH_RADIUS = 1; // px: boxMean radius for the turbulence map
 export const TURB_WOBBLE = 0.35;     // turbulence level where particle wobble starts
 
@@ -43,6 +48,12 @@ const smoothstep = (k) => {
   const c = clamp01(k);
   return c * c * (3 - 2 * c);
 };
+
+// Direction opposition between pixel i and neighbour j's net flows, 0..1.
+function seamOpp(i, j, vx, vy, vm) {
+  const dot = (vx[i] * vx[j] + vy[i] * vy[j]) / (vm * (Math.hypot(vx[j], vy[j]) || 1));
+  return dot < 0 ? -dot : 0;
+}
 
 function meanMax(map) {
   let sum = 0, max = 0;
@@ -131,9 +142,23 @@ export function computeFlowDiagnostics(field) {
     const d4 = thermalDrive[y < height - 1 ? i + width : i];
     if (d4 > 0) warm += d4; else if (d4 < 0) cool -= d4;
     const contrast = clamp01(Math.min(warm, cool) / 0.5);
-    // Rotor: opposing collision stall, or convergence across that seam;
-    // parting: split divergence damped by fast coherent net flow.
-    rotor[i] = Math.max(stall[i] * clamp01(clash[i]), convS[i] * contrast);
+    // Seam opposition: across a warm/cool seam the two sides run opposing
+    // net flows (windward upslope meets leeward drainage).
+    let opp = 0;
+    const vm = Math.hypot(vx[i], vy[i]) || 1;
+    if (d1 * d0 < 0) opp = Math.max(opp, seamOpp(i, x > 0 ? i - 1 : i, vx, vy, vm));
+    if (d2 * d0 < 0) opp = Math.max(opp, seamOpp(i, x < width - 1 ? i + 1 : i, vx, vy, vm));
+    if (d3 * d0 < 0) opp = Math.max(opp, seamOpp(i, y > 0 ? i - width : i, vx, vy, vm));
+    if (d4 * d0 < 0) opp = Math.max(opp, seamOpp(i, y < height - 1 ? i + width : i, vx, vy, vm));
+    // Pure-convergence funnel: strong convergence alone (no warm/cool seam)
+    // is a collision — air piles up and rolls, as over a saddle col. Gates
+    // open above CONV_ROTOR_LO so gentle convergence never spawns.
+    const cg = smoothstep((convS[i] - CONV_ROTOR_LO) / (CONV_ROTOR_HI - CONV_ROTOR_LO));
+    // Rotor: opposing collision stall, convergence across the seam, the
+    // seam's opposing streams, or the pure funnel; parting: split divergence
+    // damped by fast flow.
+    rotor[i] = Math.max(stall[i] * clamp01(clash[i]), convS[i] * contrast,
+      contrast * opp, convS[i] * cg);
     parting[i] = sepS[i] * (1 - clamp01(speed[i] / PARTING_NET));
     if (turbulence[i] > TURB_WOBBLE) turbAbove++;
   }
