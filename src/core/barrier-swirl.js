@@ -25,9 +25,11 @@ export const SWIRL = {
   minCross: 0.05,     // head-on wind fraction that sheds eddies at all
   leeDot: 0.20,       // shed only where dot(wind, uphill) is below this
   leeSpan: 0.55,      // dot range over which the leeward weight ramps in
+  handEps: 0.05,      // ±(m/s · m/m) band where handedness ramps through zero
 };
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const smoothstep = (k) => { const c = clamp01(k); return c * c * (3 - 2 * c); };
 
 // Band-pass potential: fine relief minus the broad terrain trend. Its curl
 // is divergence-free, so shed eddies swirl without sources/sinks.
@@ -65,7 +67,12 @@ export function barrierSwirl(x, y, i, ctx) {
   const dpy = (psi[yd * width + x] - psi[yu * width + x]) * 0.5 / mpp;
   // Handedness: signed barrier crossing — the wind component along the
   // potential gradient (its sign flips when the wind reverses 180 deg).
-  const hand = sx * dpx + sy * dpy >= 0 ? 1 : -1;
+  // Ramped smoothly through zero over ±handEps: the eddy fades out and
+  // rebuilds with opposite rotation instead of jumping 2x across the zero
+  // contour. sign() x smoothstep(|.|) keeps hand exactly odd, so the
+  // reversal contract stays bit-for-bit.
+  const gcross = sx * dpx + sy * dpy;
+  const hand = Math.sign(gcross) * smoothstep(clamp01(Math.abs(gcross) / SWIRL.handEps));
   // Curl of the potential, rotated by the handedness: (dψ/dy, -dψ/dx).
   let swirlX = hand * shed * dpy * SWIRL.gain;
   let swirlY = -hand * shed * dpx * SWIRL.gain;

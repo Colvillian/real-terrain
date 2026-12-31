@@ -166,6 +166,36 @@ test('180 deg wind reversal flips the barrier-swirl handedness', () => {
   assert.equal(ctx.swirlY, -ay, 'swirl y flips');
 });
 
+test('handedness ramps through the zero contour instead of jumping 2x', () => {
+  // East psi gradient; the wind sweeps through the contour where it turns
+  // perpendicular to the gradient. The eddy must fade to zero and rebuild
+  // mirrored — the old hard sign jumped 2x the full eddy across it.
+  const psi = new Float32Array(8 * 8);
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) psi[y * 8 + x] = x * 0.1;
+  const ctx = {
+    psi, mpp: 10, width: 8, height: 8,
+    mag: 1, dotUp: 0.1, ux: 0, uy: 1, windSpeedMs: 2, swirlX: 0, swirlY: 0,
+  };
+  const shed = (sx) => {
+    ctx.sx = sx; ctx.sy = 1;
+    assert.ok(barrierSwirl(4, 4, idx(4, 4, 8), ctx), `sheds at sx=${sx}`);
+    return { x: ctx.swirlX, y: ctx.swirlY };
+  };
+  const zero = shed(0);
+  assert.ok(zero.x === 0 && zero.y === 0, 'tangential flow sheds no eddy');
+  const left = shed(-0.001), right = shed(0.001);
+  const full = shed(5); // |gcross| at the band edge: hand = +1
+  const fullMag = Math.hypot(full.x, full.y);
+  assert.ok(fullMag > 0.001, `band edge reaches full handedness (${fullMag})`);
+  assert.ok(Math.hypot(left.x, left.y) < 0.1 * fullMag, 'left side faded out');
+  assert.ok(Math.hypot(right.x, right.y) < 0.1 * fullMag, 'right side faded out');
+  assert.equal(left.x + right.x, 0, 'mirror symmetric');
+  assert.equal(left.y + right.y, 0, 'mirror symmetric');
+  const rev = shed(-5);
+  assert.equal(rev.x, -full.x, 'full-strength reversal flips');
+  assert.equal(rev.y, -full.y, 'full-strength reversal flips');
+});
+
 test('V-canyon night flow: continuous curves, zero centerline jitter, coherent floor', () => {
   resetColdPool();
   const f = computeWindField(vCanyon(), { sun: NIGHT, weather: { windSpeedMs: 0 }, dtSec: 0.5 });
