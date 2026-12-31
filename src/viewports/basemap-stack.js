@@ -20,20 +20,46 @@ export class BasemapStack {
     this.id = DEFAULT_BASEMAP_ID;
   }
 
-  // Real 3D relief: terrarium raster-dem plus pitched terrain.
-  addTerrain() {
-    this.map.addSource('dem', {
-      type: 'raster-dem', tiles: [DEM_TILES], encoding: 'terrarium', maxzoom: 14,
-    });
-    this.map.setTerrain({ source: 'dem', exaggeration: 1.0 });
+  // Real 3D relief rides its own DEM source ('dem-terrain'), separate from
+  // the hillshade's 'dem-shade'. Sharing one source made MapLibre's terrain
+  // wrapper fetch tiles into a lightweight cache that never decoded them,
+  // leaving the mesh on stale low-zoom tiles and every true-3D layer floating.
+  // A dedicated source gives the terrain its own properly-decoding cache.
+  // The terrain is set once the view's fit animation settles so the tile
+  // cache builds at the final zoom. The patch can arrive after the map's
+  // load event; addTerrain is then re-called and _terrain keeps it
+  // single-shot.
+  //
+  // NOTE: when verifying the mesh, read absolute elevation as
+  // map.queryTerrainElevation(ll) + map.transform.elevation — the query
+  // subtracts the camera's elevation, which otherwise reads as a uniform
+  // offset and makes a correct mesh look coarse.
+  async addTerrain(patch) {
+    if (this._terrain || !patch || !this.map.getSource('dem-terrain')) return;
+    this._terrain = true;
+    let prev = -1, z = this.map.getZoom();
+    while (Math.abs(z - prev) > 0.01) {
+      prev = z;
+      await new Promise(res => setTimeout(res, 250));
+      z = this.map.getZoom();
+    }
+    this.map.setTerrain({ source: 'dem-terrain', exaggeration: 1.0 });
   }
 
   // The sun-synced hillshade layer rides its own DEM source copy ('dem-shade')
   // so MapLibre doesn't warn about one source feeding both terrain and
-  // hillshade; initial paint matches the hybrid "light" preset.
+  // hillshade; initial paint matches the hybrid "light" preset. The terrain
+  // gets a separate 'dem-terrain' source so its wrapper cache decodes tiles
+  // properly instead of sharing the hillshade's.
   addHillshadeLayer() {
     const light = HILLSHADE_PRESETS.light;
     this.map.addSource('dem-shade', {
+      type: 'raster-dem',
+      tiles: [DEM_TILES],
+      encoding: 'terrarium',
+      maxzoom: 14,
+    });
+    this.map.addSource('dem-terrain', {
       type: 'raster-dem',
       tiles: [DEM_TILES],
       encoding: 'terrarium',

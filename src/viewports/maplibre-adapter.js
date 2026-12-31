@@ -53,14 +53,16 @@ export class MapLibreAdapter extends ViewportAdapter {
     this.map.on('load', () => {
       this._ready = true;
       this._basemaps = new BasemapStack(this.map);
-      this._basemaps.addTerrain();
       this._basemaps.addHillshadeLayer();
       this._basemaps.addAll();
       this._contours = new ContourLayer(this.map);
       this._contours.add();
       this._contours.update();
       if (this._hillshadeDir != null) this._applyHillshadeDir();
+      // Fit before the terrain is set: addTerrain polls the zoom to stability,
+      // and a pre-fit poll would lock the tile cache onto the default zoom.
       if (this.patch) this._fit();
+      this._basemaps.addTerrain(this.patch);
       if (this._pendingOverlay) this._drawOverlay(this._pendingOverlay);
       this._flowSource.setReady(true);
       this._reorder();
@@ -69,7 +71,10 @@ export class MapLibreAdapter extends ViewportAdapter {
 
   setTerrainPatch(patch) {
     this.patch = patch;
-    if (this._ready) this._fit();
+    if (this._ready) {
+      this._fit();
+      this._basemaps.addTerrain(patch);
+    }
   }
 
   _fit() {
