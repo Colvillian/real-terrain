@@ -22,6 +22,7 @@
 // per call because the weather scrubs. uphillX/uphillY feed impact detection.
 
 import { slidingMinMax, boxMean } from './grid-filters.js';
+import { sideMax, sideMean } from './side-windows.js';
 import { resolveWeather } from './wind-field.js';
 
 const DEG = Math.PI / 180;
@@ -50,55 +51,6 @@ const WRAP_MAX = 0.55;          // tangential wrap as a fraction of flow speed
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const smoothstep = (k) => { const c = clamp01(k); return c * c * (3 - 2 * c); };
-
-// One-sided sliding max along each row: west[i] = max over [i-r, i],
-// east[i] = max over [i, i+r]. Monotonic deque per row, O(n).
-function sideMax(elevation, width, height, r) {
-  const west = new Float32Array(width * height);
-  const east = new Float32Array(width * height);
-  const dq = new Int32Array(width);
-  for (let y = 0; y < height; y++) {
-    const row = y * width;
-    let head = 0, tail = 0;
-    for (let x = 0; x < width; x++) {
-      while (tail > head && elevation[row + dq[tail - 1]] <= elevation[row + x]) tail--;
-      dq[tail++] = x;
-      while (dq[head] < x - r) head++;
-      west[row + x] = elevation[row + dq[head]];
-    }
-    head = 0; tail = 0;
-    for (let x = width - 1; x >= 0; x--) {
-      while (tail > head && elevation[row + dq[tail - 1]] <= elevation[row + x]) tail--;
-      dq[tail++] = x;
-      while (dq[head] > x + r) head++;
-      east[row + x] = elevation[row + dq[head]];
-    }
-  }
-  return { west, east };
-}
-
-// One-sided sliding mean along each row: west[i] = mean over [i-r, i],
-// east[i] = mean over [i, i+r]. Running sum per row, O(n).
-function sideMean(elevation, width, height, r) {
-  const west = new Float32Array(width * height);
-  const east = new Float32Array(width * height);
-  for (let y = 0; y < height; y++) {
-    const row = y * width;
-    let acc = 0;
-    for (let x = 0; x < width; x++) {
-      acc += elevation[row + x];
-      if (x >= r) acc -= elevation[row + x - r];
-      west[row + x] = acc / Math.min(x + 1, r + 1);
-    }
-    acc = 0;
-    for (let x = width - 1; x >= 0; x--) {
-      acc += elevation[row + x];
-      if (width - 1 - x >= r) acc -= elevation[row + x + r];
-      east[row + x] = acc / Math.min(width - x, r + 1);
-    }
-  }
-  return { west, east };
-}
 
 // Terrain-derived layer, built once per patch: the ridge-line envelope, the
 // macro gradients, and the smoothed uphill unit vectors for impact detection.
@@ -210,7 +162,10 @@ export function getAloftField(patch, weather) {
   const w = resolveWeather(weather);
 
   // Synoptic ambient, met convention, aloft gain, calm fade to exactly 0.
-  const fromRad = w.windFromDeg * DEG;
+  // Compass angles wrap (360 ≡ 0): normalize so sin/cos stay exact on axis
+  // directions.
+  const fromDeg = ((w.windFromDeg % 360) + 360) % 360;
+  const fromRad = fromDeg * DEG;
   const gate = smoothstep(w.windSpeedMs / CALM_MS);
   const base = w.windSpeedMs * ALOFT_GAIN * gate;
   const synX = -Math.sin(fromRad) * base;

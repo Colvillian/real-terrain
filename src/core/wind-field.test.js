@@ -264,3 +264,15 @@ test('DEFAULT_WEATHER exposes the documented SI defaults', () => {
   assert.equal(DEFAULT_WEATHER.tempC, 12);
   assert.equal(DEFAULT_WEATHER.dewpointC, 5);
 });
+
+test('wrapped wind angles give bit-identical fields (360≡0, −90≡270)', () => {
+  const w = (deg) => ({ windSpeedMs: 5, windFromDeg: deg, cloudCover: 0 });
+  const a = computeWindField(plane, { sun: SOUTH_SUN, weather: w(0), dtSec: 0 });
+  const b = computeWindField(plane, { sun: SOUTH_SUN, weather: w(360), dtSec: 0 });
+  assert.deepEqual(a.vx, b.vx);
+  assert.deepEqual(a.vy, b.vy);
+  const c = computeWindField(plane, { sun: SOUTH_SUN, weather: w(-90), dtSec: 0 });
+  const d = computeWindField(plane, { sun: SOUTH_SUN, weather: w(270), dtSec: 0 });
+  assert.deepEqual(c.vx, d.vx);
+  assert.deepEqual(c.vy, d.vy);
+});

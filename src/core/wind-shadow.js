@@ -22,11 +22,17 @@ const TAN_HI = 0.28;      // ~16 deg horizon tangent: deep wake
 
 const cache = new WeakMap(); // patch -> Map<rounded windFromDeg, Float32Array>
 
+// Compass angles wrap: 360 ≡ 0, −90 ≡ 270. Normalize before the cache key so
+// equivalent directions share one march, and before sin/cos so an axis angle
+// (0/90/180/270) is exact — sin(2π) ≈ −2.4e−16 would otherwise drift the
+// march west and truncate every sample one column left.
+const normDeg = (d) => ((d % 360) + 360) % 360;
+
 // patch: TerrainPatch. windFromDeg: met convention (direction wind blows
 // FROM). Returns a Float32Array of windShadow in [0, 1]: 0 = fully exposed,
 // 1 = deep in the barrier wake.
 export function computeWindShadow(patch, windFromDeg) {
-  const key = Math.round(windFromDeg);
+  const key = Math.round(normDeg(windFromDeg));
   let byDir = cache.get(patch);
   if (!byDir) { byDir = new Map(); cache.set(patch, byDir); }
   const hit = byDir.get(key);
