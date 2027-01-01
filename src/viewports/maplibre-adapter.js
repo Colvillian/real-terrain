@@ -204,6 +204,8 @@ export class MapLibreAdapter extends ViewportAdapter {
   setAloftVisible(visible) {
     this._aloftVisible = visible;
     if (this._aloft) this._aloft.setVisible(visible);
+    // The rising plumes ride the Aloft pill too: canopy off = columns off.
+    if (this._plume) this._plume.setVisible(visible && this._plumeVisible);
   }
 
   setAloftDensity(density) {
@@ -217,12 +219,12 @@ export class MapLibreAdapter extends ViewportAdapter {
   setThermalField(wind) {
     this._plume = this._plume ?? new ThermalPlumes({ map: this.map, patch: this.patch });
     this._plume.setWind(wind);
-    this._plume.setVisible(this._plumeVisible);
+    this._plume.setVisible(this._plumeVisible && this._aloftVisible);
   }
 
   setThermalVisible(visible) {
     this._plumeVisible = visible;
-    if (this._plume) this._plume.setVisible(visible);
+    if (this._plume) this._plume.setVisible(visible && this._aloftVisible);
   }
 
   setThermalDensity(density) {
