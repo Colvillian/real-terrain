@@ -70,6 +70,9 @@ export function computeWindField(patch, env = {}) {
   const n = width * height;
   const w = resolveWeather(env.weather);
   const sun = resolveSun(patch, env);
+  // ?shadeBoost testing knob (parsed + clamped in the UI layer, default 1):
+  // scales the daytime shaded katabatic drive only — full night never sees it.
+  const shadeBoost = env.shadeBoost > 1 ? Math.min(6, env.shadeBoost) : 1;
   const shadow = env.shadow ?? computeShadowMask(patch, sun.vector);
   const lf = env.landforms ?? analyzeLandforms(patch);
   const { slopeDeg, aspectDeg, rsp, tpiBroad, classes } = lf;
@@ -91,7 +94,7 @@ export function computeWindField(patch, env = {}) {
   const floorBase = 0.25 + (SHADE_FLOOR - 0.25) * bandK;
 
   const driveArr = new Float32Array(n);
-  for (let i = 0; i < n; i++) driveArr[i] = thermalDriveAt(i, sun, shadow, lf, w, bandK);
+  for (let i = 0; i < n; i++) driveArr[i] = thermalDriveAt(i, sun, shadow, lf, w, bandK, shadeBoost);
   // Cold-pool supply rides the WeakMap-cached D8 watershed skeleton
   // (drawMask + drainageArea): deep high-catchment draws hold a fuller pool
   // than isolated dimples, ridge crests hold nothing. The skeleton solve is
@@ -221,7 +224,7 @@ export function computeWindField(patch, env = {}) {
 
   const computeMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
   return {
-    width, height, metersPerPixel: mpp, vx, vy, speed, thermalDrive,
+    width, height, metersPerPixel: mpp, vx, vy, speed, thermalDrive, shadeBoost,
     thermVx, thermVy, synVx, synVy,
     stats: {
       meanSpeedMs: n ? sum / n : 0,

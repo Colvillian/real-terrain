@@ -99,7 +99,8 @@ export function decaySpikes(pool, active, dtSec) {
 // Read-only proximity & trend pass over the active particles. Positions and
 // velocities are only read; pool.collide / pool.part only rise. field supplies
 // the patch geometry (width, height, metersPerPixel); opts: { activeCount,
-// radius } — radius defaults to the spacing-adaptive proxRadius().
+// radius, shadeBoost } — radius defaults to the spacing-adaptive proxRadius(),
+// shadeBoost eases the calm gate when the UI knob is on (field.shadeBoost too).
 export function senseProximity(pool, field, dtSec, sensor, opts = {}) {
   const { width, height, metersPerPixel: mpp } = field;
   const active = opts.activeCount == null
@@ -107,6 +108,11 @@ export function senseProximity(pool, field, dtSec, sensor, opts = {}) {
     : Math.max(0, Math.min(pool.count, opts.activeCount | 0));
   const spanX = (width - 1) * mpp, spanY = (height - 1) * mpp;
   const radius = opts.radius ?? proxRadius(spanX, spanY, active);
+  // shadeBoost knob (field.shadeBoost from the wind field, opts override for
+  // tests): ease the calm gate so slower shaded-edge particles still register
+  // flares against sunlit neighbours. Default 1 -> MIN_SPEED exactly.
+  const boost = opts.shadeBoost ?? field.shadeBoost ?? 1;
+  const minSpeed = boost > 1 ? MIN_SPEED / Math.min(boost, 2.5) : MIN_SPEED;
   ensureGrid(sensor, spanX, spanY, radius);
   const { _gw: gw, _gh: gh, head, next, occ, heat, hits, heatP, hitsP,
     w, wp, accH, accN, accHp, accNp } = sensor;
@@ -128,7 +134,7 @@ export function senseProximity(pool, field, dtSec, sensor, opts = {}) {
   const r2 = radius * radius;
   for (let i = 0; i < active; i++) {
     w[i] = 0; wp[i] = 0;
-    if (pool.speed[i] <= MIN_SPEED) continue;
+    if (pool.speed[i] <= minSpeed) continue;
     const dix = (pool.x[i] - pool.prevX[i]) * spanX;
     const diy = (pool.y[i] - pool.prevY[i]) * spanY;
     const dl = Math.hypot(dix, diy);
@@ -141,7 +147,7 @@ export function senseProximity(pool, field, dtSec, sensor, opts = {}) {
       for (let gx = cx - 1; gx <= cx + 1; gx++) {
         if (gx < 0 || gx >= gw) continue;
         for (let j = head[gy * gw + gx]; j >= 0; j = next[j]) {
-          if (j === i || pool.speed[j] <= MIN_SPEED) continue;
+          if (j === i || pool.speed[j] <= minSpeed) continue;
           const dx = (pool.x[i] - pool.x[j]) * spanX;
           const dy = (pool.y[i] - pool.y[j]) * spanY;
           if (dx * dx + dy * dy >= r2) continue;
@@ -200,14 +206,14 @@ export function senseProximity(pool, field, dtSec, sensor, opts = {}) {
   // Pass 3 — wider parallel wave contagion, both channels: hot particles bleed
   // BLEED of their value onto nearby parallel neighbours (dot > 0.5), so a real
   // front lights up as a cohesive ribbon instead of isolated dots.
-  bleedWaves(pool, active, spanX, spanY, radius, gw, gh, head, next, pool.collide);
-  bleedWaves(pool, active, spanX, spanY, radius, gw, gh, head, next, pool.part);
+  bleedWaves(pool, active, spanX, spanY, radius, gw, gh, head, next, pool.collide, minSpeed);
+  bleedWaves(pool, active, spanX, spanY, radius, gw, gh, head, next, pool.part, minSpeed);
 }
 
 // One contagion pass over a channel array (pool.collide or pool.part): a hot
 // particle (value > HOT_COL) seeds waves onto parallel neighbours within the
 // hash radius. Raise-only; read-only over positions and velocities.
-function bleedWaves(pool, active, spanX, spanY, radius, gw, gh, head, next, src) {
+function bleedWaves(pool, active, spanX, spanY, radius, gw, gh, head, next, src, minSpeed) {
   const r2 = radius * radius;
   for (let i = 0; i < active; i++) {
     if (src[i] <= HOT_COL) continue;
@@ -223,7 +229,7 @@ function bleedWaves(pool, active, spanX, spanY, radius, gw, gh, head, next, src)
       for (let gx = cx - 1; gx <= cx + 1; gx++) {
         if (gx < 0 || gx >= gw) continue;
         for (let j = head[gy * gw + gx]; j >= 0; j = next[j]) {
-          if (j === i || pool.speed[j] <= MIN_SPEED) continue;
+          if (j === i || pool.speed[j] <= minSpeed) continue;
           const dx = (pool.x[i] - pool.x[j]) * spanX;
           const dy = (pool.y[i] - pool.y[j]) * spanY;
           if (dx * dx + dy * dy >= r2) continue;

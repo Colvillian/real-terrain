@@ -18,13 +18,14 @@ export function makeFieldSolver(patch, center) {
     }
     return { sun, shadow: shadowCache.shadow };
   }
-  function flowField(date, { sun, shadow, weather }) {
+  function flowField(date, { sun, shadow, weather, shadeBoost }) {
     return computeWindField(patch, {
       sun,
       shadow,
       landforms: getLandformAnalysis(patch).analysis,
       weather,
       date,
+      shadeBoost,
     });
   }
   return { sunAndShadow, flowField };

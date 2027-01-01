@@ -10,6 +10,12 @@ const CYAN = [56, 189, 248];    // #38bdf8 katabatic
 const SILVER = [203, 213, 225]; // #cbd5e1 neutral
 const AMBER = [251, 191, 36];   // #fbbf24 anabatic
 
+// ?shadeBoost testing knob (app.js calls setShadeBoost, daytime-gated): lifts
+// negative-drive ribbon colour toward the white-hot part cyan so the shaded
+// side reads with the sunlit side's punch. 1 = off — bit-identical output.
+let shadeBoost = 1;
+export function setShadeBoost(k) { shadeBoost = k > 1 ? Math.min(6, k) : 1; }
+
 // Thermal drive -> ribbon colour: silver at neutral, toward cyan (downslope)
 // or amber (upslope) with |drive|. The negative (katabatic) side saturates on
 // a sqrt curve around |drive| 0.35 so shaded daytime drainage (SHADED_DAY
@@ -21,11 +27,18 @@ export function ribbonRgb(thermal) {
     ? Math.min(1, a / 0.8)
     : Math.min(1, Math.sqrt(a / 0.35));
   const target = thermal >= 0 ? AMBER : CYAN;
-  return [
-    Math.round(SILVER[0] + (target[0] - SILVER[0]) * t),
-    Math.round(SILVER[1] + (target[1] - SILVER[1]) * t),
-    Math.round(SILVER[2] + (target[2] - SILVER[2]) * t),
-  ];
+  let r = SILVER[0] + (target[0] - SILVER[0]) * t;
+  let g = SILVER[1] + (target[1] - SILVER[1]) * t;
+  let b = SILVER[2] + (target[2] - SILVER[2]) * t;
+  // shadeBoost knob: negative-drive (shaded katabatic) ribbons lift toward the
+  // white-hot part cyan so the shaded side matches the sunlit side's punch.
+  if (shadeBoost > 1 && thermal < 0) {
+    const k = Math.min(1, (shadeBoost - 1) / 3) * 0.45;
+    r += (CYAN_HOT[0] - r) * k;
+    g += (CYAN_HOT[1] - g) * k;
+    b += (CYAN_HOT[2] - b) * k;
+  }
+  return [Math.round(r), Math.round(g), Math.round(b)];
 }
 
 // Speed-coupled brightness lift: calm air stays soft and dim, stormy ridges
