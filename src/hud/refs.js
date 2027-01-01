@@ -25,6 +25,7 @@ export const hud = {
   opacityLabel: document.getElementById('hud-opacity-label'),
   density: document.getElementById('hud-density'),
   densityLabel: document.getElementById('hud-density-label'),
+  shadeBoost: document.getElementById('hud-shade-boost'),
   basemaps: document.getElementById('hud-basemaps'),
   localTime: document.getElementById('hud-local-time'),
   az: document.getElementById('hud-az'),

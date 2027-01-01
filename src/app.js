@@ -18,6 +18,7 @@ import { wireWeather, MPH } from './hud/weather.js';
 import { wireBasemapControls } from './hud/basemap.js';
 import { wireWashControls } from './hud/wash.js';
 import { wireDensity } from './hud/density.js';
+import { wireShadeBoost } from './hud/shade-boost.js';
 import { hud } from './hud/refs.js';
 import { getAloftField } from './core/aloft-wind.js';
 import { getRidgeSkeleton } from './core/ridge-skeleton.js';
@@ -86,13 +87,10 @@ const weather = {
   precipMmHr: 0, tempC: 12, dewpointC: 5, source: 'default',
 };
 
-// ?shadeBoost testing knob: exaggerates daytime sun-vs-shade opposite-ridge
-// flow. Parsed in the UI layer only, clamped [1, 6], default 1 (off) — no URL
-// param means bit-identical physics. Daytime-gated at the ribbon setter below.
-const shadeBoost = (() => {
-  const v = Number(new URLSearchParams(window.location.search).get('shadeBoost'));
-  return Number.isFinite(v) ? Math.min(6, Math.max(1, v)) : 1;
-})();
+// ?shadeBoost knob: daytime sun-vs-shade flow exaggeration, clamped [1, 6],
+// default 1 (off); the HUD pill cycles 1×→4× live without reloading.
+const boostParam = Number(new URLSearchParams(window.location.search).get('shadeBoost'));
+const shadeBoost = { value: Number.isFinite(boostParam) ? Math.min(6, Math.max(1, boostParam)) : 1 };
 
 const fmtSlot = (slot) =>
   `${String(Math.floor(slot / 4)).padStart(2, '0')}:${String((slot % 4) * 15).padStart(2, '0')}`;
@@ -115,10 +113,10 @@ function render() {
   const { sun, shadow } = sunAndShadow(date);
   // Ribbon lift is daytime-gated: the knob only exaggerates sun-vs-shade
   // contrast, so full night keeps the default (off) ribbon colour.
-  setShadeBoost(sun.altitudeDeg > 0 ? shadeBoost : 1);
+  setShadeBoost(sun.altitudeDeg > 0 ? shadeBoost.value : 1);
   // One wind-field solve drives the particle ribbons, the zone diagnostics,
   // and the particle wobble — never solved twice per frame.
-  const field = flowField(date, { sun, shadow, weather, shadeBoost });
+  const field = flowField(date, { sun, shadow, weather, shadeBoost: shadeBoost.value });
   const diag = computeFlowDiagnostics(field);
   field.turbulence = diag.turbulence; // wobble map read by the particle loop
   // Front-spike maps read by the particle loop: collide on convergence/clash,
@@ -246,6 +244,7 @@ wireDensity(hud, {
     viewport.setThermalDensity(d);
   },
 });
+wireShadeBoost(hud, { initial: shadeBoost.value, onChange: (v) => { shadeBoost.value = v; schedule(); } });
 viewport.setAloftVisible(layers.aloft);
 viewport.setEnvDebugVisible(layers.env);
 viewport.setThermalVisible(layers.therm);
