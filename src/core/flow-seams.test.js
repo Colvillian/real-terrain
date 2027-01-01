@@ -38,10 +38,12 @@ const zeroDiag = () => ({
   rotor: new Float32Array(W * H), parting: new Float32Array(W * H),
 });
 
-// The extractor's 15 m rotor smoothing (1 px box at 15 m/px) dilutes a
-// halfWidth-4 triangular band's peak to ~0.87× its input top, so these tops
-// are chosen against the smoothed scale: 0.17 → ~0.147 (traces, dies in the
-// hysteresis keep-filter), 0.35 → ~0.30 (survives), 0.9 → ~0.78 (bold).
+// The extractor's bridge-then-smooth rotor path (2 px boxMax at 15 m/px, then
+// a 2 px boxMean) is peak-preserving: the boxMax plateau spans the band's
+// crest and the boxMean averages it back, so a halfWidth-4 triangular band's
+// smoothed peak ≈ its input top. These tops are chosen against that scale:
+// 0.30 → ~0.30 (traces, dies in the hysteresis keep-filter), 0.45 → ~0.45
+// (survives), 0.9 → ~0.9 (bold).
 
 test('all-zero diagnostics never fake seams', () => {
   const patch = ridgePatch();
@@ -51,30 +53,30 @@ test('all-zero diagnostics never fake seams', () => {
 });
 
 test('hysteresis: a band above the trace threshold but below the keep peak dies', () => {
-  // Smoothed peak ~0.147: above the 0.12 trace mask, below the 0.18 keep —
+  // Smoothed peak ~0.30: above the 0.24 trace mask, below the 0.40 keep —
   // a polyline traces but its peak never reaches the keep bar, so nothing
   // survives. Subtle speckle never becomes a seam.
   const patch = ridgePatch();
   const diag = zeroDiag();
-  diag.rotor.set(band(32, 4, 0.17));
+  diag.rotor.set(band(32, 4, 0.30));
   const seams = extractFlowSeams(patch, diag);
   assert.equal(seams.rotorSeams.length, 0, 'sub-keep band dies in hysteresis');
 });
 
-test('calm 0 mph field (peak 0.35) traces slim rotor seams at raw magnitude', () => {
-  // The un-gated calm morning: smoothed peak ~0.30 clears the 0.18 keep bar,
+test('calm 0 mph field (peak 0.45) traces slim rotor seams at raw magnitude', () => {
+  // The un-gated calm morning: smoothed peak ~0.45 clears the 0.40 keep bar,
   // so the subtle front traces — and its vertices carry the raw physical
   // magnitude through, never re-normalized up to bold.
   const patch = ridgePatch();
   const diag = zeroDiag();
-  diag.rotor.set(band(32, 4, 0.35));
+  diag.rotor.set(band(32, 4, 0.45));
   const seams = extractFlowSeams(patch, diag);
   assert.ok(seams.rotorSeams.length >= 1, 'calm front traces');
   let max = 0;
   for (const line of seams.rotorSeams) {
     for (const p of line) if (p.strength > max) max = p.strength;
   }
-  assert.ok(max >= 0.18 && max <= 0.35,
+  assert.ok(max >= 0.35 && max <= 0.55,
     `raw magnitude preserved, not re-normalized (${max})`);
 });
 

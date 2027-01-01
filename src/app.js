@@ -129,8 +129,8 @@ function render() {
   const ms = performance.now() - t0;
 
   viewport.setFlowField(field, patch.bounds);
-  // Vector seams ride the same solve: magenta collision seams and blue
-  // parting seams, pure rotor hysteresis, drawn whenever Flow is on.
+  // Vector seams ride the same solve: magenta collision seams and cyan
+  // parting seams, pure rotor hysteresis, drawn whenever Heat/Therm is on.
   viewport.setFlowSeams(extractFlowSeams(patch, diag));
   // Thermal plumes ride the same coupled wind solve the ground flow uses.
   viewport.setThermalField(field);
@@ -185,11 +185,14 @@ wireWeather(hud, weather, { patch, getDate: buildDate, schedule });
 // Ground-wash pills, shared opacity slider, and Heat micro-legend live in
 // src/hud/wash.js. Shadows/Heat are mutually exclusive; Flow is independent.
 wireWashControls(hud, layers, {
-  onWash: render,
+  onWash: () => { viewport.setSeamsVisible(layers.therm || layers.heat); render(); },
   onFlow: (on) => viewport.setFlowVisible(on),
   onAloft: (on) => viewport.setAloftVisible(on),
   onEnv: (on) => viewport.setEnvDebugVisible(on),
-  onTherm: (on) => viewport.setThermalVisible(on),
+  onTherm: (on) => {
+    viewport.setThermalVisible(on);
+    viewport.setSeamsVisible(on || layers.heat);
+  },
   onZones: render,
   onRidges: (on) => viewport.setRidgesVisible(on),
   onOpacity: () => {
@@ -217,6 +220,7 @@ wireDensity(hud, {
 viewport.setAloftVisible(layers.aloft);
 viewport.setEnvDebugVisible(layers.env);
 viewport.setThermalVisible(layers.therm);
+viewport.setSeamsVisible(layers.therm || layers.heat);
 
 // Compact panel collapse: everything but the header row hides.
 hud.collapse.addEventListener('click', () => {

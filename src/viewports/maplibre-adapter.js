@@ -152,16 +152,20 @@ export class MapLibreAdapter extends ViewportAdapter {
   setFlowVisible(visible) {
     this._flowVisible = visible;
     this._flowSource.setVisible(visible);
-    this._seams?.setVisible(visible); // vector seams ride the Flow pill
   }
 
-  // Collision & parting vector seams: magenta rotors, blue partings. Visible
-  // whenever Flow is on; data from core/flow-seams.js, opacity shared slider.
+  // Magenta rotor & cyan parting seams; visible whenever Heat/Therm is on.
   setFlowSeams(seams) {
     this._seams = this._seams ?? new FlowSeams({ map: this.map, patch: this.patch });
     this._seams.setSeams(seams);
-    this._seams.setVisible(this._flowVisible);
+    this._seams.setVisible(this._seamVisible ?? true);
     this._seams.setOpacity(this._seamOpacity);
+  }
+
+  // Seams ride the Heat/Therm pill pair, not Flow: toggling Flow only moves
+  // the tadpole ribbons.
+  setSeamsVisible(visible) {
+    this._seamVisible = visible; this._seams?.setVisible(visible);
   }
 
   setFlowSeamOpacity(opacity) {
