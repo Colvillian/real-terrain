@@ -3,13 +3,15 @@
 // Output: { id: 'thermal', overlayRGBA, vectorField, meta }.
 //
 // The heatmap is a diverging thermal-drive ramp colored from the coupled
-// diurnal wind field's thermalDrive: warm gold -> amber -> burnt orange/red
-// for active anabatic upslope, turquoise -> violet-indigo for katabatic
-// drainage and rain downdrafts, fully transparent inside a small deadband
-// around zero so Topo contours and satellite imagery stay crisp where
-// thermal forcing is weak. The raw drive field is piecewise flat (binary
-// shadow edges, uniform night drainage), so the wash colorizes a small
-// separable box-blur of it — every plateau boundary becomes a real gradient.
+// diurnal wind field's thermalDrive: 3-shade orange (light -> medium -> dark
+// burnt) for active anabatic upslope, 3-shade blue (light sky -> cobalt ->
+// dark deep) for katabatic drainage and rain downdrafts — clear-night
+// drainage bottoms read darkest blue, no purple/violet — fully transparent
+// inside a small deadband around zero so Topo contours and satellite imagery
+// stay crisp where thermal forcing is weak. The raw drive field is piecewise
+// flat (binary shadow edges, uniform night drainage), so the wash colorizes a
+// small separable box-blur of it — every plateau boundary becomes a real
+// gradient.
 // Landforms come from the shared WeakMap cache in landforms.js and shadows are
 // cached per (patch, sun), so time/weather scrubs never recompute geometry —
 // only the cheap O(W·H) field solve runs per frame.
@@ -59,20 +61,23 @@ function getShadow(patch, sun) {
 }
 
 // Diverging thermal-drive ramp, tuned to drape over Topo, Hybrid, and LiDAR:
-//   positive drive: warm gold -> amber -> burnt orange/red (anabatic heating)
-//   negative drive: turquoise -> deep blue -> violet-indigo (katabatic chill)
+//   positive drive: light orange -> medium orange -> dark burnt orange
+//     (anabatic heating; peak sunlit slopes read dark burnt orange)
+//   negative drive: light sky blue -> medium cobalt -> dark deep blue
+//     (katabatic chill; clear-night drainage bottoms read darkest blue,
+//     no purple/violet anywhere on the ramp)
 //   |drive| <= THERMAL_DEAD: fully transparent — a small deadband around
 //   zero keeps contours and imagery crisp where thermal forcing is weak.
 //   Alpha scales smoothly with intensity across the whole ramp.
 const WARM_STOPS = [
-  [255, 200, 96],   // warm gold (weak heating)
-  [255, 148, 48],   // amber (moderate heating)
-  [226, 68, 38],    // burnt orange/red (strong anabatic drive)
+  [255, 190, 110], // light orange (mild heating)
+  [242, 128, 34],  // medium orange (moderate heating)
+  [184, 62, 12],   // dark burnt orange (strongest anabatic drive)
 ];
 const COOL_STOPS = [
-  [72, 216, 216],   // turquoise (weak drainage) — hue well clear of deep blue
-  [56, 116, 236],   // deep blue (moderate drainage)
-  [108, 72, 228],   // violet-indigo (strong katabatic / rain chill)
+  [120, 192, 245], // light sky blue (mild shaded/upper drainage)
+  [42, 114, 214],  // medium cobalt blue (moderate katabatic drainage)
+  [14, 48, 138],   // dark deep blue (strongest cold-air pooling, draw bottoms)
 ];
 export const THERMAL_DEAD = 0.05; // |drive| at or below this renders alpha 0
 const ALPHA_MAX = 220;
