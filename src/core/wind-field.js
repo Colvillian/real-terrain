@@ -31,8 +31,12 @@ const STALL_EPS = 0.02;        // m/s: radial-flow sign epsilon for stats
 const DRAIN_HOLD = 0.85;       // cold-pool damping of the drainage vector
 
 // Coupling: katabatic reads as a drainage wind (katMs); light synoptic air
-// (< calmMs) leaves thermals intact, storms wash to the floor.
-export const THERMAL_COUPLING = { ms: 2.2, katMs: 3.0, calmMs: 2.5, washMs: 9.0, floor: 0.25 };
+// (< calmMs) leaves thermals intact, storms wash toward the floor. washMs 7.5 /
+// floor 0.18: a 16 mph breeze strips weak open-slope anabatic thermals to ~1/4
+// drive, keeping the exposed windward side quiet, while the drainage branch
+// stays exempt so sheltered leeward draws (cut 78-85% by LEE_MAX_CUT/WAKE_CUT)
+// remain active and drainage-driven.
+export const THERMAL_COUPLING = { ms: 2.2, katMs: 3.0, calmMs: 2.5, washMs: 7.5, floor: 0.18 };
 
 let lastSolveMs = 0; // wall-clock dt tracking for the cold-pool transient
 
@@ -149,7 +153,8 @@ export function computeWindField(patch, env = {}) {
         const [dx, dy] = blendNightDrainage(-ux, -uy, i, drainField);
         const hold = 1 - dw * DRAIN_HOLD * (1 - pool[i]);
         const mag = (floorRamp + slopeSin + 0.35 * dw * pool[i]) * -drive
-          * drainMs * thermScale * hold;
+          * drainMs * hold; // drainage exempt from the wind wash: sheltered
+          // leeward draws stay drainage-driven at 9-12 mph (diag L308)
         tvx = dx * mag;
         tvy = dy * mag;
       } else {

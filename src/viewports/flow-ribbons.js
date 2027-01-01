@@ -11,9 +11,15 @@ const SILVER = [203, 213, 225]; // #cbd5e1 neutral
 const AMBER = [251, 191, 36];   // #fbbf24 anabatic
 
 // Thermal drive -> ribbon colour: silver at neutral, toward cyan (downslope)
-// or amber (upslope) with |drive|.
+// or amber (upslope) with |drive|. The negative (katabatic) side saturates on
+// a sqrt curve around |drive| 0.35 so shaded daytime drainage (SHADED_DAY
+// -0.30) reads as near-full cyan instead of a washed-out third; the positive
+// (anabatic) side keeps the linear 0.8 ramp.
 export function ribbonRgb(thermal) {
-  const t = Math.min(1, Math.abs(thermal) / 0.8);
+  const a = Math.abs(thermal);
+  const t = thermal >= 0
+    ? Math.min(1, a / 0.8)
+    : Math.min(1, Math.sqrt(a / 0.35));
   const target = thermal >= 0 ? AMBER : CYAN;
   return [
     Math.round(SILVER[0] + (target[0] - SILVER[0]) * t),
@@ -52,23 +58,25 @@ export function turbTint(rgb, turb) {
 export const PINK = [255, 80, 220];          // collision front spike — hot neon
 export const BRIGHT_CYAN = [0, 235, 255];    // parting front spike
 const PINK_HOT = [255, 190, 240];            // white-hot core of a flaring front
-const FLARE_LO = 0.3;                        // collide where exaggeration opens
-const FLARE_GAIN = 0.45;                     // white-hot blend at collide = 1
+const CYAN_HOT = [190, 255, 255];            // white-hot core of a flaring part
+const FLARE_LO = 0.3;                        // collide/part where exaggeration opens
+const FLARE_GAIN = 0.45;                     // white-hot blend at value = 1
 
 // Front spike tint: blend toward hot neon pink by collide and bright cyan by
 // part, pink winning ties and overlaps, so a colliding tadpole reads pink and
-// a parting one reads cyan. Above collide 0.3 the pink lifts toward a
-// white-hot core, so flaring tadpoles read as bright stretched ribbons — the
-// self-colored glow pass (PINK) and the tail strokes both carry the lift.
-// Zero-tail/stalled particles never arrive here with high collide: the
-// proximity sensor gates the flare by tail length, so no round polka dots.
-// Both decay to 0 in steady flow, fading the tadpole cleanly back to its
-// thermal/neutral colour.
+// a parting one reads cyan. Above 0.3 each side lifts toward its white-hot
+// core (pink for collide, neon cyan for part), so flaring tadpoles read as
+// bright stretched ribbons — the self-colored glow pass and the tail strokes
+// both carry the lift. Zero-tail/stalled particles never arrive here with a
+// high value: the proximity sensor gates both flares by tail length, so no
+// round polka dots. Both decay to 0 in steady flow, fading the tadpole cleanly
+// back to its thermal/neutral colour.
 export function frontTint(rgb, collide, part) {
   const c = collide > 0 ? (collide > 1 ? 1 : collide) : 0;
   const p = part > 0 ? (part > 1 ? 1 : part) * (1 - c) : 0;
   if (c <= 0 && p <= 0) return rgb;
   const hot = c > FLARE_LO ? (c - FLARE_LO) / (1 - FLARE_LO) * FLARE_GAIN : 0;
+  const hotP = p > FLARE_LO ? (p - FLARE_LO) / (1 - FLARE_LO) * FLARE_GAIN : 0;
   let r = rgb[0] + (PINK[0] - rgb[0]) * c;
   let g = rgb[1] + (PINK[1] - rgb[1]) * c;
   let b = rgb[2] + (PINK[2] - rgb[2]) * c;
@@ -78,6 +86,9 @@ export function frontTint(rgb, collide, part) {
   r += (BRIGHT_CYAN[0] - r) * p;
   g += (BRIGHT_CYAN[1] - g) * p;
   b += (BRIGHT_CYAN[2] - b) * p;
+  r += (CYAN_HOT[0] - r) * hotP;
+  g += (CYAN_HOT[1] - g) * hotP;
+  b += (CYAN_HOT[2] - b) * hotP;
   return [Math.round(r), Math.round(g), Math.round(b)];
 }
 
