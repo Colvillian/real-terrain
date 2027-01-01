@@ -19,12 +19,14 @@ const CACHE = new WeakMap();
 // minLengthM: stray-fragment prune. relief: gate headwaters on tpiBroad > 0
 // (positive broad-scale relief) so flat valley floors never light up.
 // fine: minimum fine-scale TPI (m) for active headwaters — planar hillsides
-// (tpiFine ≈ 0) can never hatch parallel D8 zebra stripes. Primary stays
-// ungated so main divides and saddles remain continuous.
+// (tpiFine ≈ 0) can never hatch parallel D8 zebra stripes. gain: minimum
+// lateral convergence (accumulation px gained per step) — unbranched lanes
+// on broad convex faces gain ≈ 1 px/step and die; true spurs collect both
+// flanks and pass. Primary stays ungated so divides stay continuous.
 const TIERS = [
   { key: 'primary', areaM2: 60000, minLengthM: 220 },
-  { key: 'secondary', areaM2: 12000, minLengthM: 120, fine: 1.0 },
-  { key: 'tertiary', areaM2: 4500, minLengthM: 55, relief: true, fine: 1.5 },
+  { key: 'secondary', areaM2: 12000, minLengthM: 120, fine: 1.0, gain: 2.2 },
+  { key: 'tertiary', areaM2: 4500, minLengthM: 55, relief: true, fine: 1.5, gain: 2.2 },
 ];
 const DRAW_AREA_M2 = 15000;   // valley/draw bottoms: creek & side-draw axes
 const PRE_SMOOTH_M = 30;      // per-pass boxMean radius (metres), applied twice
@@ -40,9 +42,14 @@ const TPI_FINE_M = 70;        // fine TPI radius (metres) for the convexity gate
 // headwaters + lateral exclusion), optionally bridge short saddle gaps between
 // chain endpoints, then smooth and prune by length.
 function traceTree(acc, dir, width, height, mpp, th, minLengthM,
-  tierOf, tierIdx, suppress, field, bridge, claimed, reliefGate, dilateRad) {
+  tierOf, tierIdx, suppress, field, bridge, claimed, reliefGate, dilateRad, gainMin) {
   let chains = traceTierChains(acc, dir, width, height, th,
     tierOf, suppress, claimed, reliefGate, dilateRad);
+  if (gainMin != null) chains = chains.filter((pts) => {
+    let end = pts.length - 1, steps = end;
+    if (tierOf && tierOf[pts[end]] > 0) { end--; steps--; } // junction snap px
+    return steps >= 1 && (acc[pts[end]] - acc[pts[0]]) / steps >= gainMin;
+  });
   if (bridge) chains = bridgeSaddles(chains, field, width, height, bridge);
   const out = [];
   for (const pts of chains) {
@@ -194,7 +201,7 @@ export function getRidgeSkeleton(patch, opts = {}) {
     }
     const lines = traceTree(acc, dir, width, height, mpp,
       tier.areaM2 / cellM2, tier.minLengthM, tierOf, tierIdx, suppress,
-      smooth, saddle, claimed, gate, LATERAL_RAD);
+      smooth, saddle, claimed, gate, LATERAL_RAD, tier.gain ?? null);
     tiersOut[tier.key] = lines;
     stats[tier.key] = lines.length;
     const fresh = linesToMask(lines, width, height);
@@ -207,7 +214,7 @@ export function getRidgeSkeleton(patch, opts = {}) {
   const dirDraw = new Int32Array(n);
   const accDraw = d8FlowAccumulation(smooth, width, height, dirDraw);
   const draws = traceTree(accDraw, dirDraw, width, height, mpp,
-    drawAreaM2 / cellM2, drawMinLengthM, null, 0, null, null, null, null, 0);
+    drawAreaM2 / cellM2, drawMinLengthM, null, 0, null, null, null, null, 0, null);
   stats.draws = draws.length;
 
   // 4. Continuous masks for physics — smoothed, 0..1, never 1-px rails.
