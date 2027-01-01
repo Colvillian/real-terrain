@@ -20,7 +20,7 @@
 import { sampleBilinear } from './particle-advect.js';
 
 export const ALOFT_TRAIL = 8;   // ring depth — long enough for a coherent streak
-export const ALOFT_BASE = 175;  // ~30% of the 550 ground baseline at 1.0x
+export const ALOFT_BASE = 175;  // ~19% of the 900 ground baseline at 1.0x
 export const ALOFT_CAP = ALOFT_BASE * 2; // pool allocated once at 2.0x ceiling
 
 const SETTLE_RATE = 3.0;       // 1/s: z tracks the ridge-line envelope tightly

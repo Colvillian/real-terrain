@@ -23,8 +23,13 @@ import { getAloftField } from './core/aloft-wind.js';
 import { getRidgeSkeleton } from './core/ridge-skeleton.js';
 import { extractFlowSeams } from './core/flow-seams.js';
 
-// Real mountain test box (Kettle Crest / NE WA). Easy to swap.
-export const DEFAULT_BOUNDS = { west: -118.42, south: 48.62, east: -118.32, north: 48.69 };
+// Expanded Kettle Crest demo box (NE WA): the Sherman Pass / Mack Mountain
+// basin, ~21 km E-W × ~15.6 km N-S, shifted SSW of the old 7 km patch.
+// N edge sits south of Copper Butte / Mack Mountain / C C Mountain; S edge
+// south of Paradise Peak / Fritz Creek / South Fork Sherman Creek; W edge
+// west of Columbia Mountain / Sherman Peak; E edge east of Graves Mountain /
+// Milk Creek / upper Sherman Creek. Easy to swap.
+export const DEFAULT_BOUNDS = { west: -118.55, south: 48.53, east: -118.26, north: 48.67 };
 const CENTER = {
   lat: (DEFAULT_BOUNDS.north + DEFAULT_BOUNDS.south) / 2,
   lon: (DEFAULT_BOUNDS.west + DEFAULT_BOUNDS.east) / 2,
@@ -32,7 +37,7 @@ const CENTER = {
 
 async function buildPatch() {
   try {
-    return await loadDem(DEFAULT_BOUNDS, { z: 12, targetWidth: 512 });
+    return await loadDem(DEFAULT_BOUNDS, { z: 12, targetWidth: 640, maxTiles: 9 });
   } catch (err) {
     console.warn('DEM fetch failed, falling back to synthetic elevation:', err);
     return makeTerrainPatch({
@@ -53,7 +58,7 @@ console.log(
 
 const viewport = new MapLibreAdapter(document.getElementById('map'), {
   center: [CENTER.lon, CENTER.lat],
-  zoom: 12,
+  zoom: 11,
   pitch: 50,
 });
 viewport.setTerrainPatch(patch);
@@ -68,9 +73,10 @@ register({ id: 'flow-zones', run: flowZonesPlugin });
 
 // --- Layer state: Shadows/Heat are mutually exclusive ground-wash modes;
 // Flow, Aloft, Therm and Zones are independent visibility toggles. Zones shares
-// the opacity slider with the washes. Defaults: Shadows On, Heat Off, Zones Off,
-// Flow / Aloft / Therm On (Aloft and Therm scale off the Density slider).
-const layers = { shadows: true, heat: false, flow: true, aloft: true, env: false, therm: true, zones: false, ridges: false };
+// the opacity slider with the washes. Defaults: Shadows On, Heat Off, Zones
+// Off, Aloft Off (joins Zones/Ridges/Env), Flow / Therm On (Aloft and Therm
+// scale off the Density slider).
+const layers = { shadows: true, heat: false, flow: true, aloft: false, env: false, therm: true, zones: false, ridges: false };
 const activeWash = () => (layers.shadows ? 'shadows' : layers.heat ? 'thermal' : null);
 
 // --- Weather state (SI internally; HUD converts) -----------------------------
@@ -217,7 +223,7 @@ wireWashControls(hud, layers, {
   },
 });
 
-// Flow density slider: 0.5×–2.0× of the 550-particle baseline, applied
+// Flow density slider: 0.5×–2.0× of the 900-particle baseline, applied
 // instantly against the pre-allocated pool (src/hud/density.js). The aloft
 // canopy and the thermal plumes scale off the same slider against their own
 // pre-allocated pools.

@@ -1,7 +1,7 @@
 // src/viewports/flow-canvas.js — animated terrain-draped airflow particles.
 // Owns an offscreen <canvas> (~2× the patch, capped at 1280px per side) and a
-// requestAnimationFrame loop that advects 275–1,100 particles (Density slider
-// 0.5×–2.0× of the 550 baseline; the pool is allocated once at the ceiling)
+// requestAnimationFrame loop that advects 450–1,800 particles (Density slider
+// 0.5×–2.0× of the 900 baseline; the pool is allocated once at the ceiling)
 // through a computeWindField() field and draws each as a tadpole: a round
 // bright head dot with a subtle dark casing, plus a smooth tapered tail that
 // narrows in both width and alpha to a hairline transparent tip. Head/tail
@@ -23,11 +23,11 @@ import {
 } from '../core/particle-advect.js';
 import { ribbonRgb, brighten, turbTint, frontTint, rgba, PINK, BRIGHT_CYAN } from './flow-ribbons.js';
 
-const PARTICLES = 550;        // baseline active count at 1.0× density
+const PARTICLES = 900;        // baseline active count at 1.0× density
 const POOL_CAP = PARTICLES * 2; // pool allocated once at the 2.0× ceiling
 const SEED = 20261015;
 const SPEED_SCALE = 60;       // visual multiplier over physical m/s: a 9 mph
-                              // breeze drifts the ~7 km patch in ~29 s, a
+                              // breeze drifts the ~21 km patch in ~88 s, a
                               // languid suspended swim rather than a streak
 const MAX_DT = 0.05;          // s: clamp after tab stalls
 const STALL = 0.05;           // m/s: respawn threshold
@@ -90,7 +90,7 @@ export class FlowCanvas {
     else this._stop();
   }
 
-  // Density slider: 0.5×–2.0× of the 550-particle baseline. Clamped, applied
+  // Density slider: 0.5×–2.0× of the 900-particle baseline. Clamped, applied
   // instantly — the pool was allocated at the ceiling, so this is one integer.
   setDensity(density) {
     const d = Math.max(0.5, Math.min(2, density));

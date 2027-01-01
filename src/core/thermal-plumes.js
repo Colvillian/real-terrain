@@ -15,7 +15,7 @@
 import { sampleBilinear } from './particle-advect.js';
 
 export const PLUME_TRAIL = 14;  // ring depth: base-to-head ribbon history
-export const PLUME_BASE = 90;   // ~16% of the 550 ground baseline at 1.0x
+export const PLUME_BASE = 90;   // ~10% of the 900 ground baseline at 1.0x
 export const PLUME_CAP = PLUME_BASE * 2; // pool allocated once at the 2.0x ceiling
 
 const SEED_DRIVE = 0.18;   // thermalDrive above which a cell can seed a plume

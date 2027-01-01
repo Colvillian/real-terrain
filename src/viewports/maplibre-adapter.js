@@ -22,7 +22,7 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._ready = false;
     this._flowSource = null;    // FlowSource, created once the map exists
     this._aloft = null;         // AloftRibbons, created on first setAloftField
-    this._aloftVisible = true;  // aloft defaults on, matching Flow
+    this._aloftVisible = false; // Aloft pill defaults off (app.js layers.aloft)
     this._plume = null;         // ThermalPlumes, created on first setThermalField
     this._plumeVisible = true;  // thermals default on, matching Flow
     this._envDebug = null;      // EnvDebug, created on first setEnvDebugVisible

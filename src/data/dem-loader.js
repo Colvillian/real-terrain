@@ -25,8 +25,13 @@ async function fetchTile(x, y, z) {
   return { x, y, z, ...decodeBitmap(bitmap) };
 }
 
-export async function loadDem(bounds, { z = 12, targetWidth = 512 } = {}) {
-  const tiles = tilesForBounds(bounds, z);
+// Zoom guardrail: step the fetch zoom down until the tile count fits
+// `maxTiles`, so a wide patch never floods mobile with tiles. z12 ≈ 25 m/px
+// source at this latitude; z11 ≈ 50 m/px still feeds the ~33 m/px patch.
+export async function loadDem(bounds, { z = 12, targetWidth = 512, maxTiles = 9 } = {}) {
+  let zz = z;
+  while (zz > 6 && tilesForBounds(bounds, zz).length > maxTiles) zz--;
+  const tiles = tilesForBounds(bounds, zz);
   const decoded = await Promise.all(tiles.map(t => fetchTile(t.x, t.y, t.z)));
   return stitchTilesToPatch(decoded, bounds, targetWidth);
 }
