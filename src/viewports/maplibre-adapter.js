@@ -1,14 +1,13 @@
 import { ViewportAdapter } from './adapter.js';
-import { FlowSource, imageCoords } from './flow-source.js';
+import { FlowSource } from './flow-source.js';
+import { OverlayStack, OVERLAY_IDS } from './overlay-stack.js';
 import { AloftRibbons } from './aloft-ribbons.js';
 import { EnvDebug } from './env-debug.js';
 import { ThermalPlumes } from './thermal-plumes.js';
 import { BasemapStack } from './basemap-stack.js';
 import { ContourLayer } from './contour-layer.js';
-
-// Science overlay layer ids, in canonical z-order slots (above hillshade,
-// below hybrid reference rasters).
-const OVERLAY_IDS = ['shadows', 'thermal', 'flow-zones', 'landforms'];
+import { RidgeSkeleton } from './ridge-skeleton.js';
+import { FlowSeams } from './flow-seams.js';
 
 // MapLibre GL JS viewport implementation.
 // ALL MapLibre-specific code lives in this file and nowhere else.
@@ -18,10 +17,7 @@ export class MapLibreAdapter extends ViewportAdapter {
   constructor(container, options = {}) {
     super();
     this.patch = null;
-    this._pendingOverlay = null;
-    this._canvas = null;
-    this._opacities = {};
-    this._overlayOpacity = 0.55;   // global science-overlay opacity (0..1)
+    this._overlays = new OverlayStack(this); // raster overlay lifecycle
     this._basemaps = null;         // BasemapStack, created on style load
     this._ready = false;
     this._flowSource = null;    // FlowSource, created once the map exists
@@ -31,6 +27,12 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._plumeVisible = true;  // thermals default on, matching Flow
     this._envDebug = null;      // EnvDebug, created on first setEnvDebugVisible
     this._envDebugVisible = true; // green envelope lines default on
+    this._ridges = null;        // RidgeSkeleton, created on first setRidgeSkeleton
+    this._ridgesVisible = false; // Ridges HUD pill defaults off
+    this._ridgeOpacity = 0.56;  // shared Opacity slider default
+    this._seamOpacity = 0.56;   // shared Opacity slider default
+    this._seamsVisible = false; // legacy collision seams muted pending rewrite
+    this._flowVisible = true;   // Flow pill defaults on
     this._hillshadeDir = null;  // sun-synced illumination direction (deg)
     this.map = new maplibregl.Map({
       container,
@@ -66,7 +68,7 @@ export class MapLibreAdapter extends ViewportAdapter {
       // and a pre-fit poll would lock the tile cache onto the default zoom.
       if (this.patch) this._fit();
       this._basemaps.addTerrain(this.patch);
-      if (this._pendingOverlay) this._drawOverlay(this._pendingOverlay);
+      this._overlays.flush();
       this._flowSource.setReady(true);
       this._reorder();
     });
@@ -89,66 +91,29 @@ export class MapLibreAdapter extends ViewportAdapter {
     this.setOverlayTexture(id, this.patch?.bounds, overlayRGBA);
   }
 
-  // Smooth overlay updates: reuse one canvas + one image source. Repeated
-  // calls push a fresh frame via updateImage() — no layer teardown, no
-  // flicker while scrubbing.
+  // Smooth overlay updates: the stack reuses one canvas + one image source.
+  // Repeated calls push a fresh frame via updateImage() — no layer teardown,
+  // no flicker while scrubbing.
   setOverlayTexture(id, bounds, rgba) {
     if (!this.patch || !bounds) return;
-    this._pendingOverlay = { id, bounds, rgba };
-    if (this._ready) this._drawOverlay(this._pendingOverlay);
-  }
-
-  _drawOverlay({ id, bounds, rgba }) {
-    const { width, height } = this.patch;
-    if (!this._canvas) this._canvas = document.createElement('canvas');
-    const canvas = this._canvas;
-    if (canvas.width !== width || canvas.height !== height) {
-      canvas.width = width;
-      canvas.height = height;
-    }
-    canvas.getContext('2d').putImageData(new ImageData(rgba, width, height), 0, 0);
-    const url = canvas.toDataURL('image/png');
-
-    const src = this.map.getSource(id);
-    if (src) {
-      src.updateImage({ url });
-    } else {
-      this.map.addSource(id, { type: 'image', url, coordinates: imageCoords(bounds) });
-      this.map.addLayer({
-        id,
-        type: 'raster',
-        source: id,
-        paint: { 'raster-opacity': this._opacities[id] ?? this._overlayOpacity },
-      });
-    }
-    // Keep the canonical z-order: overlay above hillshade, flow strictly on top.
-    if (this._ready) this._reorder();
+    this._overlays.set(id, bounds, rgba);
   }
 
   setOverlayLayerOpacity(id, opacity) {
-    this._opacities[id] = opacity;
-    if (this._ready && this.map.getLayer(id)) {
-      this.map.setPaintProperty(id, 'raster-opacity', opacity);
-    }
+    this._overlays.setOpacity(id, opacity);
   }
 
   // Global science-overlay opacity (0..1): applies to existing overlay layers
   // and to any created later. Pure paint change — no physics recomputation.
   setOverlayOpacity(opacity) {
-    this._overlayOpacity = Math.min(1, Math.max(0, opacity));
-    if (!this._ready) return;
-    for (const id of OVERLAY_IDS) {
-      if (this.map.getLayer(id)) {
-        this.map.setPaintProperty(id, 'raster-opacity', this._overlayOpacity);
-      }
-    }
+    this._overlays.setGlobal(opacity);
   }
 
   // Switch basemap: visibility toggles only, style/terrain/flow untouched.
   setBasemap(id) {
     if (!this._basemaps) return;
     this._basemaps.set(id);
-    this._flowSource.setBasemapTheme(this._basemaps.theme);
+    this._seams?.setBasemapTheme(this._basemaps.theme);
     if (this._ready) this._reorder();
   }
 
@@ -157,9 +122,7 @@ export class MapLibreAdapter extends ViewportAdapter {
   }
 
   removeOverlay(id) {
-    if (!this._ready) return;
-    if (this.map.getLayer(id)) this.map.removeLayer(id);
-    if (this.map.getSource(id)) this.map.removeSource(id);
+    this._overlays.remove(id);
   }
 
   // Sun-synced hillshade lighting. MapLibre measures illumination
@@ -182,18 +145,28 @@ export class MapLibreAdapter extends ViewportAdapter {
 
   // --- Airflow particles ---------------------------------------------------
   // Ground flow: FlowCanvas draped over the 3D DEM as a raster above the
-  // active overlay (FlowSource owns the image-source lifecycle). Turbulence
-  // puffs ride the same canvas tick on a screen-space layer.
-  setFlowField(field, bounds, elevation) {
-    this._flowSource.setField(field, bounds, elevation);
+  // active overlay (FlowSource owns the image-source lifecycle).
+  setFlowField(field, bounds) {
+    this._flowSource.setField(field, bounds);
   }
 
   setFlowVisible(visible) {
+    this._flowVisible = visible;
     this._flowSource.setVisible(visible);
   }
 
-  setFlowPuffOpacity(opacity) {
-    this._flowSource.setPuffOpacity(opacity);
+  // Collision & parting vector seams: magenta rotors, blue partings. Muted
+  // by default (_seamsVisible false) while the seam renderer is rewritten;
+  // data from core/flow-seams.js, opacity shared slider.
+  setFlowSeams(seams) {
+    this._seams = this._seams ?? new FlowSeams({ map: this.map, patch: this.patch });
+    this._seams.setSeams(seams);
+    this._seams.setVisible(this._seamsVisible);
+    this._seams.setOpacity(this._seamOpacity);
+  }
+
+  setFlowSeamOpacity(opacity) {
+    this._seamOpacity = opacity; this._seams?.setOpacity(opacity);
   }
 
   // Density slider: scales the active particle count (pool pre-allocated).
@@ -257,6 +230,27 @@ export class MapLibreAdapter extends ViewportAdapter {
     if (this._plume) this._plume.setDensity(density);
   }
 
+  // --- Ridge & finger skeleton ---------------------------------------------
+  // Gold/cyan/coral tier lines hugging the rock at exact elevation. The
+  // skeleton itself is WeakMap-cached in core/ridge-skeleton.js; the renderer
+  // only projects and strokes, redrawing on camera move.
+  setRidgeSkeleton(skeleton) {
+    this._ridges = this._ridges ?? new RidgeSkeleton({ map: this.map, patch: this.patch });
+    this._ridges.setSkeleton(skeleton);
+    this._ridges.setVisible(this._ridgesVisible);
+    this._ridges.setOpacity(this._ridgeOpacity);
+  }
+
+  setRidgesVisible(visible) {
+    this._ridgesVisible = visible;
+    if (this._ridges) this._ridges.setVisible(visible);
+  }
+
+  setRidgesOpacity(opacity) {
+    this._ridgeOpacity = opacity;
+    if (this._ridges) this._ridges.setOpacity(opacity);
+  }
+
   // Compass dial click: snap the camera back to true north.
   resetNorth() {
     this.map.easeTo({ bearing: 0, duration: 250 });
@@ -269,6 +263,8 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._aloft?.destroy();
     this._envDebug?.destroy();
     this._plume?.destroy();
+    this._ridges?.destroy();
+    this._seams?.destroy();
     this.map.remove();
   }
 
@@ -277,5 +273,7 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._aloft?.resize();
     this._envDebug?.resize();
     this._plume?.resize();
+    this._ridges?.resize();
+    this._seams?.resize();
   }
 }

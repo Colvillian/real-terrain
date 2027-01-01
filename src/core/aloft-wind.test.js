@@ -84,6 +84,31 @@ test('calm wind gives exactly zero aloft speed everywhere', () => {
   }
 });
 
+test('sub-calm wind is exactly zero: the fade starts at CALM_MS, not at 0', () => {
+  const patch = canyonPatch();
+  const aloft = getAloftField(patch, { windSpeedMs: 0.3 * 0.44704, windFromDeg: 165 });
+  for (let i = 0; i < aloft.avx.length; i++) {
+    assert.equal(aloft.avx[i], 0);
+    assert.equal(aloft.avy[i], 0);
+  }
+});
+
+test('wrapped angles give identical aloft velocity (360≡0, −90≡270)', () => {
+  const elev = new Float32Array(W * H).fill(300);
+  const flat = makeTerrainPatch({
+    bounds: [[-118.4, 48.6], [-118.3, 48.6], [-118.3, 48.7], [-118.4, 48.7]],
+    width: W, height: H, metersPerPixel: MPP, elevation: elev,
+  });
+  const a = getAloftField(flat, { windSpeedMs: 3, windFromDeg: 0 });
+  const b = getAloftField(flat, { windSpeedMs: 3, windFromDeg: 360 });
+  assert.deepEqual(a.avx, b.avx);
+  assert.deepEqual(a.avy, b.avy);
+  const c = getAloftField(flat, { windSpeedMs: 3, windFromDeg: -90 });
+  const d = getAloftField(flat, { windSpeedMs: 3, windFromDeg: 270 });
+  assert.deepEqual(c.avx, d.avx);
+  assert.deepEqual(c.avy, d.avy);
+});
+
 test('streamlines curve around the ridge wall (nonzero cross-wind deflection)', () => {
   const patch = canyonPatch();
   const aloft = getAloftField(patch, EAST);

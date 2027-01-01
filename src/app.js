@@ -20,6 +20,8 @@ import { wireWashControls } from './hud/wash.js';
 import { wireDensity } from './hud/density.js';
 import { hud } from './hud/refs.js';
 import { getAloftField } from './core/aloft-wind.js';
+import { getRidgeSkeleton } from './core/ridge-skeleton.js';
+import { extractFlowSeams } from './core/flow-seams.js';
 
 // Real mountain test box (Kettle Crest / NE WA). Easy to swap.
 export const DEFAULT_BOUNDS = { west: -118.42, south: 48.62, east: -118.32, north: 48.69 };
@@ -55,6 +57,10 @@ const viewport = new MapLibreAdapter(document.getElementById('map'), {
   pitch: 50,
 });
 viewport.setTerrainPatch(patch);
+// Pre-warm the always-cached ridge skeleton and hand it to the renderer:
+// solved once per patch load, kept hot for seam math even while the Ridges
+// HUD layer is off (the pill starts OFF; opacity follows the shared slider).
+viewport.setRidgeSkeleton(getRidgeSkeleton(patch));
 
 register({ id: 'shadows', run: shadowsPlugin });
 register({ id: 'thermal', run: thermalPlugin });
@@ -64,7 +70,7 @@ register({ id: 'flow-zones', run: flowZonesPlugin });
 // Flow, Aloft, Therm and Zones are independent visibility toggles. Zones shares
 // the opacity slider with the washes. Defaults: Shadows On, Heat Off, Zones Off,
 // Flow / Aloft / Therm On (Aloft and Therm scale off the Density slider).
-const layers = { shadows: true, heat: false, flow: true, aloft: true, env: false, therm: true, zones: false };
+const layers = { shadows: true, heat: false, flow: true, aloft: true, env: false, therm: true, zones: false, ridges: false };
 const activeWash = () => (layers.shadows ? 'shadows' : layers.heat ? 'thermal' : null);
 
 // --- Weather state (SI internally; HUD converts) -----------------------------
@@ -97,7 +103,6 @@ function render() {
   const field = flowField(date, { sun, shadow, weather });
   const diag = computeFlowDiagnostics(field);
   field.turbulence = diag.turbulence; // wobble map read by the particle loop
-  field.rotor = diag.rotor; field.parting = diag.parting; // puff spawn maps
 
   // Ground wash: Shadows and Heat are mutually exclusive — exactly one raster
   // layer lives at a time, swapped within the same frame (no blank flicker).
@@ -123,7 +128,10 @@ function render() {
   }
   const ms = performance.now() - t0;
 
-  viewport.setFlowField(field, patch.bounds, patch.elevation);
+  viewport.setFlowField(field, patch.bounds);
+  // Vector seams ride the same solve: magenta collision seams and blue
+  // parting seams, skeleton-guided for continuity, drawn whenever Flow is on.
+  viewport.setFlowSeams(extractFlowSeams(patch, diag, getRidgeSkeleton(patch)));
   // Thermal plumes ride the same coupled wind solve the ground flow uses.
   viewport.setThermalField(field);
   // Aloft canopy: terrain layer is WeakMap-cached per patch, so a weather
@@ -183,13 +191,15 @@ wireWashControls(hud, layers, {
   onEnv: (on) => viewport.setEnvDebugVisible(on),
   onTherm: (on) => viewport.setThermalVisible(on),
   onZones: render,
+  onRidges: (on) => viewport.setRidgesVisible(on),
   onOpacity: () => {
     const wash = activeWash();
     if (wash) viewport.setOverlayLayerOpacity(wash, Number(hud.opacity.value) / 100);
     if (layers.zones) {
       viewport.setOverlayLayerOpacity('flow-zones', Number(hud.opacity.value) / 100);
     }
-    viewport.setFlowPuffOpacity(Number(hud.opacity.value) / 100);
+    viewport.setRidgesOpacity(Number(hud.opacity.value) / 100);
+    viewport.setFlowSeamOpacity(Number(hud.opacity.value) / 100);
   },
 });
 
@@ -226,7 +236,8 @@ wireBasemapControls(hud.basemaps, (id) => viewport.setBasemap(id));
 weather.windSpeedMs = Number(hud.wind.value) * MPH;
 const wash0 = activeWash();
 if (wash0) viewport.setOverlayLayerOpacity(wash0, Number(hud.opacity.value) / 100);
-viewport.setFlowPuffOpacity(Number(hud.opacity.value) / 100);
+viewport.setRidgesOpacity(Number(hud.opacity.value) / 100);
+viewport.setFlowSeamOpacity(Number(hud.opacity.value) / 100);
 render();
 window.addEventListener('resize', () => viewport.resize());
 

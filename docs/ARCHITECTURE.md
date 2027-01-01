@@ -49,6 +49,26 @@ The only terrain input a plugin receives:
 concrete MapLibre GL JS implementation. The viewport is the only layer that
 touches MapLibre.
 
+## v2 Watershed Backbone Rules
+The ridge skeleton (`src/core/ridge-skeleton.js`) is the v2 backbone: D8 flow
+accumulation on the inverted smoothed DEM extracts ridge divides as tiered
+polylines (primary spines, secondary fingers, tertiary sub-fingers) plus
+valley draws, with smoothed continuous masks (`spineMask`, `drawMask`,
+`drainageArea`) for physics.
+
+- **Cache**: one WeakMap solve per `(patch, opts)` pair; every later call
+  returns the identical object, so seam math and the renderer share one solve.
+- **Polylines vs masks**: traced polylines are the *drawn* skeleton (tiers,
+  suppression, border margins); the smoothed 0..1 masks are the *physics*
+  input (rotor boost, drainage, cold-air continuity). Never feed one to the
+  other's consumer.
+- **Physical thresholds**: every area threshold is in square metres, divided
+  by `mpp²` at solve time — the same physical catchment selects the same
+  pixels at any resolution. Never threshold in pixels.
+- **Honest physics**: masks guide continuity and volume only. They bias where
+  seams boost or drain; they never fabricate collisions or partings that the
+  wind field did not produce.
+
 ## Testing
 Pure-math modules in `src/core/` and `src/plugins/` are tested with Node's
 built-in runner:

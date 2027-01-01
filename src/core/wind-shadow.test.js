@@ -64,3 +64,28 @@ test('shadow map is cached per rounded direction', () => {
   assert.equal(computeWindShadow(patch, 180.2), a, 'same bucket reuses the map');
   assert.notEqual(computeWindShadow(patch, 181), a, 'new direction re-marches');
 });
+
+// A north–south barrier wall at x=20, rows 0-25: wind from 360 (= 0, due
+// north) marches due north, so the pixel at (20, 30) must see the wall — not
+// the flat column beside it (the old raw-angle march drifted one column west).
+const colPatch = makeTerrainPatch({
+  bounds: [[-1, -1], [1, -1], [1, 1], [-1, 1]],
+  width: 40, height: 40, metersPerPixel: 10,
+  elevation: (() => {
+    const e = new Float32Array(40 * 40);
+    for (let y = 0; y < 40; y++) for (let x = 0; x < 40; x++) e[y * 40 + x] = x === 20 && y <= 25 ? 180 : 100;
+    return e;
+  })(),
+});
+
+test('wrapped angles share one cached march (360≡0, −90≡270)', () => {
+  const a = computeWindShadow(patch, 0);
+  assert.equal(computeWindShadow(patch, 360), a, '360 reuses the 0 map');
+  assert.equal(computeWindShadow(patch, -90), computeWindShadow(patch, 270), '−90 reuses the 270 map');
+});
+
+test('axis wind marches straight: 360 does not drift a column west', () => {
+  const ws = computeWindShadow(colPatch, 360);
+  assert.ok(ws[30 * 40 + 20] > 0.9, 'pixel in front of the column sees the barrier');
+  assert.equal(ws[30 * 40 + 19], 0, 'neighbouring flat column stays exposed');
+});

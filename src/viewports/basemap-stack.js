@@ -20,7 +20,7 @@ export class BasemapStack {
     this.id = DEFAULT_BASEMAP_ID;
   }
 
-  // Light vs dark ground: the puff renderer picks its palette from this.
+  // Light vs dark ground: the seam renderer picks its palette from this.
   get theme() { return BASEMAPS[this.id].theme; }
 
   // Real 3D relief rides its own DEM source ('dem-terrain'), separate from

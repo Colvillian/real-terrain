@@ -11,6 +11,7 @@ import { computeWindShadow } from './wind-shadow.js';
 import { computeAscentField } from './ascent-field.js';
 import { buildSwirlPotential, barrierSwirl } from './barrier-swirl.js';
 import { drainageField, blendNightDrainage } from './drainage-field.js';
+import { thermalDriveAt, TWILIGHT_DEG } from './thermal-drive.js';
 import { patchCenter } from './terrain.js';
 
 export const DEFAULT_WEATHER = {
@@ -23,20 +24,8 @@ export const DEFAULT_WEATHER = {
 };
 
 const DEG = Math.PI / 180;
-const SUNLIT_GAIN = 2.3;       // insolation*solarFactor -> drive scale
-const DIFFUSE_GAIN = 0.20;     // diffuse sky radiation added to lit facets
-const SHADED_DAY = -0.30;      // cool drainage bias in daytime shade
-const NIGHT_KAT = -0.70;       // clear-night radiative katabatic drive
-const KAT_POOL = 0.8;          // cold-air pooling: drainage bottoms darkest
-const TWILIGHT_DEG = 8;        // ±deg: night drainage blends into dawn here
 const SHADE_MS = 1.3;          // daytime shade drainage speed (1.2-1.4 m/s)
 const SHADE_FLOOR = 0.02;      // minimal slope floor in daytime shade
-const FOG_SPREAD_C = 2.0;      // valley-fog lid: temp-dewpoint threshold
-const FOG_WIND_MS = 3.5;       // valley-fog lid: calm threshold
-const FOG_RSP = 0.25;          // valley-fog lid: valley-bottom rsp cutoff
-const FOG_DAMP = 0.15;         // valley-fog lid: upslope damping factor
-const RAIN_MIN = 0.2;          // mm/hr: rain downdraft activation
-const RAIN_INJECT = 0.5;       // evaporative negative drive at full rain
 const STALL_EPS = 0.02;        // m/s: radial-flow sign epsilon for stats
 const DRAIN_HOLD = 0.85;       // cold-pool damping of the drainage vector
 
@@ -64,55 +53,11 @@ export function resolveWeather(weather) {
 }
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
-
-// Soft knee: compresses the extremes smoothly so ±1 never pins a flat plate.
-const softLim = (d) => {
-  const k = 0.015;
-  if (d > 0.97) return 0.97 + k * Math.tanh((d - 0.97) / k);
-  if (d < -0.97) return -0.97 - k * Math.tanh((-d - 0.97) / k);
-  return d;
-};
-
-// Cold-air pooling: drainage bottoms strengthen, ridges weaken — no flat plates.
-const katPool = (rsp) => 1 + KAT_POOL * (0.5 - rsp);
 const smoothstep = (k) => k * k * (3 - 2 * k);
 
-// Daytime drive: lit insolation + diffuse sky radiation, or pooled shade drainage (negative); fog damps.
-function dayDriveAt(i, sun, shadow, lf, w) {
-  const solarFactor = 1 - 0.85 * Math.pow(w.cloudCover, 1.5);
-  // Sun exposure rises quickly off the horizon (power curve) so first-lit facets read warm.
-  const ramp = Math.pow(clamp01(sun.altitudeDeg / TWILIGHT_DEG), 0.55);
-  let drive;
-  if (shadow.lit[i] > 0) {
-    const altRad = sun.altitudeRad ?? sun.altitudeDeg * DEG;
-    const raw = shadow.insolation[i] * solarFactor * SUNLIT_GAIN * ramp
-      + DIFFUSE_GAIN * Math.sin(altRad) * solarFactor;
-    drive = raw / (1 + 0.42 * raw);
-  } else {
-    drive = SHADED_DAY * (1 - 0.5 * w.cloudCover) * katPool(lf.rsp[i]);
-  }
-  if (drive > 0 && w.tempC - w.dewpointC <= FOG_SPREAD_C &&
-      w.windSpeedMs < FOG_WIND_MS && lf.rsp[i] < FOG_RSP) {
-    drive *= FOG_DAMP;
-  }
-  return drive;
-}
-
-// Thermal drive per pixel [-1,+1]: night drainage blends into daytime across ±TWILIGHT_DEG (bandK).
-function thermalDriveAt(i, sun, shadow, lf, w, bandK) {
-  const night = NIGHT_KAT * (1 - 0.70 * w.cloudCover) * katPool(lf.rsp[i]);
-  let drive = night;
-  if (bandK > 0) {
-    const day = dayDriveAt(i, sun, shadow, lf, w);
-    drive = night + (day - night) * bandK;
-  }
-  if (w.precipMmHr > RAIN_MIN) { // rain downdraft: suppress upslope, inject chill
-    const rain = Math.min(1, w.precipMmHr / 5);
-    if (drive > 0) drive *= 1 - rain;
-    drive -= RAIN_INJECT * rain;
-  }
-  return softLim(drive);
-}
+// Compass angles wrap: 360 ≡ 0, −90 ≡ 270. Normalize once so the wind-shadow
+// cache key and the sin/cos march never see duplicate or off-axis angles.
+export const normDeg = (d) => ((d % 360) + 360) % 360;
 
 export function computeWindField(patch, env = {}) {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -150,9 +95,10 @@ export function computeWindField(patch, env = {}) {
   const drainField = drainageField(patch);
   drainField.pool = pool;
 
-  const fromRad = w.windFromDeg * DEG;
+  const fromDeg = normDeg(w.windFromDeg);
+  const fromRad = fromDeg * DEG;
   const synX = -Math.sin(fromRad), synY = Math.cos(fromRad); // east, south
-  const windShadow = computeWindShadow(patch, w.windFromDeg); // cached per wind dir
+  const windShadow = computeWindShadow(patch, fromDeg); // cached per wind dir
 
   const wash = smoothstep(clamp01((w.windSpeedMs - THERMAL_COUPLING.calmMs) / (THERMAL_COUPLING.washMs - THERMAL_COUPLING.calmMs)));
   const thermScale = 1 - (1 - THERMAL_COUPLING.floor) * wash;
