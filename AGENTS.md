@@ -1,5 +1,9 @@
 # AGENTS.md — Real Terrain (Colvillian/real-terrain)
 
+## Visual North Star (2D Thermal Mastervision)
+- The 2D thermal simulator (`thermals-2d`) is the master visual reference: prioritize immediate, exaggerated readability of where air masses collide, stall, pinch, or reverse—never noisy polka dots or cluttered wireframes.
+- Keep `src/core/` physics pure and read-only for visual effects; put visual exaggeration (glow width, tail length, trend amplification) in `src/viewports/`.
+
 ## Stack & Constraints
 - Pure browser ES modules (`<script type="module">`) deployable directly to GitHub Pages. No build step, no bundler, no frameworks unless explicitly approved.
 - Keep files small and modular (<250 lines where practical). Never collapse modules back into a single HTML file.
