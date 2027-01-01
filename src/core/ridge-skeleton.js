@@ -9,6 +9,7 @@
 
 import { boxMean } from './grid-filters.js';
 import { d8FlowAccumulation } from './flow-accum.js';
+import { bridgeSaddles } from './saddle-bridge.js';
 
 const CACHE = new WeakMap();
 
@@ -28,17 +29,18 @@ const DRAIN_SMOOTH_M = 30;    // light ~30 m smoothing of the watershed field
 const SUPPRESS_RAD = 2;       // px dilation: lower tiers never re-trace on top
 const NB8 = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
 
-// Walk one tier's D8 parent tree: headwaters (active pixels with no active
-// upstream feeder) follow dir to the peak, a higher-tier junction, or a
-// visited pixel. Ends-fixed smoothing, length prune.
+// Walk one tier's D8 parent tree: headwaters follow dir to the peak, a
+// higher-tier junction, or a visited pixel. Optionally bridges short saddle
+// gaps between chain endpoints (elevation-sampled, direction-gated), then
+// smooths and prunes by length.
 function traceTree(acc, dir, width, height, mpp, th, minLengthM,
-  tierOf, tierIdx, suppress) {
+  tierOf, tierIdx, suppress, field, bridge) {
   const n = width * height;
   const active = new Uint8Array(n);
   const seen = new Uint8Array(n);
   for (let i = 0; i < n; i++)
     active[i] = acc[i] >= th && !(suppress && suppress[i]) ? 1 : 0;
-  const chains = [];
+  let chains = [];
   for (let s = 0; s < n; s++) {
     if (!active[s]) continue;
     const sx = s % width, sy = (s - sx) / width;
@@ -62,6 +64,7 @@ function traceTree(acc, dir, width, height, mpp, th, minLengthM,
     }
     if (pts.length >= 2) chains.push(pts);
   }
+  if (bridge) chains = bridgeSaddles(chains, field, width, height, bridge);
   const out = [];
   for (const pts of chains) {
     let px = pts.map((i) => i % width);
@@ -138,6 +141,10 @@ function logSmoothNormalize(src, width, height, floor, radiusPx) {
 // opts); opts overrides the tuned defaults — every field optional:
 // preSmoothM, spineSmoothM, drawSmoothM, drainSmoothM,
 // tiers [{areaM2, minLengthM}], drawAreaM2, drawMinLengthM, spineFloorM2.
+// Saddle bridging (on by default; saddleBridge:false disables): merges chain
+// endpoints across short gaps when the smoothed elevation stays within
+// saddleTolM and both chains head into the bridge (saddleCos). Knobs:
+// saddleMaxGapPx (7), saddleSteps (8), saddleTolM (25), saddleCos (0.5).
 export function getRidgeSkeleton(patch, opts = {}) {
   const sig = JSON.stringify(opts);
   let byOpts = CACHE.get(patch);
@@ -151,6 +158,12 @@ export function getRidgeSkeleton(patch, opts = {}) {
   const drawAreaM2 = opts.drawAreaM2 ?? DRAW_AREA_M2;
   const drawMinLengthM = opts.drawMinLengthM ?? 120;
   const spineFloorM2 = opts.spineFloorM2 ?? tiers[tiers.length - 1].areaM2;
+  const saddle = opts.saddleBridge === false ? null : {
+    maxGap: opts.saddleMaxGapPx ?? 7,
+    steps: opts.saddleSteps ?? 8,
+    tolM: opts.saddleTolM ?? 25,
+    cos: opts.saddleCos ?? 0.5,
+  };
 
   // 1. Pre-smooth: two light ~30 m boxMean passes kill pixel jitter and let
   //    broad rounded noses converge onto a single crest.
@@ -176,7 +189,8 @@ export function getRidgeSkeleton(patch, opts = {}) {
   for (const tier of tiers) {
     tierIdx++;
     const lines = traceTree(acc, dir, width, height, mpp,
-      tier.areaM2 / cellM2, tier.minLengthM, tierOf, tierIdx, suppress);
+      tier.areaM2 / cellM2, tier.minLengthM, tierOf, tierIdx, suppress,
+      smooth, saddle);
     tiersOut[tier.key] = lines;
     stats[tier.key] = lines.length;
     const fresh = linesToMask(lines, width, height);

@@ -74,6 +74,34 @@ const domePatch = () => {
   return mk(W, H, 15, elev);
 };
 
+// E–W ridge band (y=64, σ 4 px, amp 140) split by a raised saddle band at
+// x 197..201 (520 m). Without bridging the crest breaks in two; the saddle
+// tolerance should stitch it back into one line.
+const saddlePatch = () => {
+  const W = 512, H = 128;
+  const elev = new Float32Array(W * H).fill(400);
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      let e = 400;
+      if (x >= 100 && x <= 300) e += 140 * Math.exp(-((y - 64) * (y - 64)) / 32);
+      if (x >= 197 && x <= 201 && y >= 60 && y <= 68) e = Math.max(e, 520);
+      e += 55 * Math.exp(-((x - 200) * (x - 200)) / 1568) *
+        Math.exp(-((y - 64) * (y - 64)) / 1568);
+      elev[y * W + x] = e;
+    }
+  return mk(W, H, 15, elev);
+};
+
+// Nearly-horizontal crest lines (ridge band along y=64), as [minX, maxX] px.
+const horizontalCrests = (sk, W, H) =>
+  sk.primary.filter((l) => {
+    const ys = l.map((p) => p.v * H);
+    return Math.max(...ys) - Math.min(...ys) < 8;
+  }).map((l) => {
+    const xs = l.map((p) => p.u * W);
+    return [Math.min(...xs), Math.max(...xs)];
+  });
+
 // Physical-metre position of the hottest pixel in a mask row.
 const peakX = (mask, w, h, mpp) => {
   const row = Math.floor(h / 2) * w;
@@ -171,6 +199,21 @@ test('broad flat-topped dome: clean 1-px tree polylines, zero hairpins', () => {
     }
   assert.equal(hairpins, 0, `${hairpins} hairpin reversals — lawnmower fold-back`);
   assert.ok(maxStep <= 1.6, `polyline steps up to ${maxStep.toFixed(2)} px — not 1-px wide`);
+});
+
+test('saddle bridge: stitches a split crest across a short raised saddle', () => {
+  const W = 512, H = 128;
+  const patch = saddlePatch();
+  // Disabled: the saddle band breaks the crest into two horizontal segments.
+  const off = horizontalCrests(getRidgeSkeleton(patch, { saddleBridge: false }), W, H);
+  assert.ok(off.length >= 2, `expected a split crest with bridging off, got ${off.length}`);
+  assert.ok(off.every(([a, b]) => !(a < 190 && b > 310)),
+    'no single crest should span the saddle when bridging is off');
+  // Enabled: the two segments merge into one line spanning the whole band.
+  const on = horizontalCrests(getRidgeSkeleton(patch), W, H);
+  assert.equal(on.length, 1, `expected one stitched crest, got ${on.length}`);
+  const [lo, hi] = on[0];
+  assert.ok(lo < 190 && hi > 310, `stitched crest spans ${lo.toFixed(0)}..${hi.toFixed(0)}, expected across the saddle`);
 });
 
 test('flat plain: zero polylines in all tiers, zero spineMask and drawMask', () => {
