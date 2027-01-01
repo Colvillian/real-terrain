@@ -18,10 +18,13 @@ const CACHE = new WeakMap();
 // same physical catchment selects the same pixels at any resolution);
 // minLengthM: stray-fragment prune. relief: gate headwaters on tpiBroad > 0
 // (positive broad-scale relief) so flat valley floors never light up.
+// fine: minimum fine-scale TPI (m) for active headwaters — planar hillsides
+// (tpiFine ≈ 0) can never hatch parallel D8 zebra stripes. Primary stays
+// ungated so main divides and saddles remain continuous.
 const TIERS = [
   { key: 'primary', areaM2: 60000, minLengthM: 220 },
-  { key: 'secondary', areaM2: 12000, minLengthM: 120 },
-  { key: 'tertiary', areaM2: 4500, minLengthM: 55, relief: true },
+  { key: 'secondary', areaM2: 12000, minLengthM: 120, fine: 1.0 },
+  { key: 'tertiary', areaM2: 4500, minLengthM: 55, relief: true, fine: 1.5 },
 ];
 const DRAW_AREA_M2 = 15000;   // valley/draw bottoms: creek & side-draw axes
 const PRE_SMOOTH_M = 30;      // per-pass boxMean radius (metres), applied twice
@@ -31,6 +34,7 @@ const DRAIN_SMOOTH_M = 30;    // light ~30 m smoothing of the watershed field
 const SUPPRESS_RAD = 2;       // px dilation: lower tiers never re-trace on top
 const LATERAL_RAD = 2;        // px dilation: same-tier parallel siblings excluded
 const TPI_BROAD_M = 280;      // broad TPI radius (metres) for the relief gate
+const TPI_FINE_M = 70;        // fine TPI radius (metres) for the convexity gate
 
 // Walk one tier's D8 parent tree via traceTierChains (descending-accumulation
 // headwaters + lateral exclusion), optionally bridge short saddle gaps between
@@ -164,6 +168,14 @@ export function getRidgeSkeleton(patch, opts = {}) {
       Math.max(1, Math.round(TPI_BROAD_M / mpp)));
     for (let i = 0; i < n; i++) tpiBroad[i] = smooth[i] - meanBroad[i];
   }
+  // Fine-scale TPI for the convexity gate: planar hillsides read ≈ 0, true
+  // finger ridges and spur noses read positive.
+  const tpiFine = new Float32Array(n);
+  {
+    const meanFine = boxMean(smooth, width, height,
+      Math.max(1, Math.round(TPI_FINE_M / mpp)));
+    for (let i = 0; i < n; i++) tpiFine[i] = smooth[i] - meanFine[i];
+  }
 
   const tiersOut = {};
   const stats = {};
@@ -173,9 +185,16 @@ export function getRidgeSkeleton(patch, opts = {}) {
   for (const tier of tiers) {
     tierIdx++;
     const claimed = new Uint8Array(n); // fresh lateral buffer per tier
+    let gate = null;
+    if (tier.fine != null) {
+      gate = new Float32Array(n);
+      for (let i = 0; i < n; i++)
+        gate[i] = tier.relief ? Math.min(tpiFine[i] - tier.fine, tpiBroad[i])
+          : tpiFine[i] - tier.fine;
+    }
     const lines = traceTree(acc, dir, width, height, mpp,
       tier.areaM2 / cellM2, tier.minLengthM, tierOf, tierIdx, suppress,
-      smooth, saddle, claimed, tier.relief ? tpiBroad : null, LATERAL_RAD);
+      smooth, saddle, claimed, gate, LATERAL_RAD);
     tiersOut[tier.key] = lines;
     stats[tier.key] = lines.length;
     const fresh = linesToMask(lines, width, height);

@@ -93,23 +93,15 @@ const saddlePatch = () => {
 };
 
 // Nearly-horizontal crest lines (ridge band along y=64), as [minX, maxX] px.
-const horizontalCrests = (sk, W, H) =>
-  sk.primary.filter((l) => {
-    const ys = l.map((p) => p.v * H);
-    return Math.max(...ys) - Math.min(...ys) < 8;
-  }).map((l) => {
-    const xs = l.map((p) => p.u * W);
-    return [Math.min(...xs), Math.max(...xs)];
-  });
+const horizontalCrests = (sk, W, H) => sk.primary
+  .filter((l) => Math.max(...l.map((p) => p.v * H)) - Math.min(...l.map((p) => p.v * H)) < 8)
+  .map((l) => [Math.min(...l.map((p) => p.u * W)), Math.max(...l.map((p) => p.u * W))]);
 
 // Physical-metre position of the hottest pixel in a mask row.
 const peakX = (mask, w, h, mpp) => {
   const row = Math.floor(h / 2) * w;
   let best = -1, bestX = 0;
-  for (let x = 0; x < w; x++) {
-    const v = mask[row + x];
-    if (v > best) { best = v; bestX = x; }
-  }
+  for (let x = 0; x < w; x++) if (mask[row + x] > best) { best = mask[row + x]; bestX = x; }
   return { xM: bestX * mpp, v: best };
 };
 
@@ -128,8 +120,7 @@ test('Y-fork: primary bisects the trunk, secondary takes the arms, border clean'
     for (const l of sk[tier])
       for (const p of l) {
         const x = p.u * 512, y = p.v * 128;
-        assert.ok(x >= 3 && x <= 509 && y >= 3 && y <= 125,
-          `${tier} line escapes the 4-px border at (${x.toFixed(1)}, ${y.toFixed(1)})`);
+        assert.ok(x >= 3 && x <= 509 && y >= 3 && y <= 125, `${tier} escapes border at (${x.toFixed(1)}, ${y.toFixed(1)})`);
       }
 });
 
@@ -143,11 +134,9 @@ test('V-canyon: draws + drawMask bisect the floor, drainageArea rises downstream
     const minY = Math.min(...ys), maxY = Math.max(...ys);
     if (maxY - minY < 76) return false;
     const rows = new Set();
-    for (const p of l)
-      if (Math.abs(p.u * 512 - 256) <= 8) rows.add(Math.round(p.v * 128));
+    for (const p of l) if (Math.abs(p.u * 512 - 256) <= 8) rows.add(Math.round(p.v * 128));
     let cov = 0;
-    for (let y = Math.ceil(minY); y <= Math.floor(maxY); y++)
-      if (rows.has(y)) cov++;
+    for (let y = Math.ceil(minY); y <= Math.floor(maxY); y++) if (rows.has(y)) cov++;
     return cov / (maxY - minY) >= 0.7;
   });
   assert.ok(floorLine, 'no draw line bisects the canyon floor');
@@ -232,13 +221,27 @@ test('saddle bridge: stitches a split crest across a short raised saddle', () =>
   assert.ok(lo < 190 && hi > 310, `stitched crest spans ${lo.toFixed(0)}..${hi.toFixed(0)}, expected across the saddle`);
 });
 
-test('flat plain: zero polylines in all tiers, zero spineMask and drawMask', () => {
+test('flat plain: zero polylines in all tiers, zero masks', () => {
   const sk = getRidgeSkeleton(mk(512, 128, 15, new Float32Array(512 * 128).fill(777)));
-  for (const t of ['primary', 'secondary', 'tertiary', 'draws'])
-    assert.equal(sk[t].length, 0);
-  for (const v of sk.spineMask) assert.equal(v, 0);
-  for (const v of sk.drawMask) assert.equal(v, 0);
-  for (const v of sk.drainageArea) assert.equal(v, 0);
+  for (const t of ['primary', 'secondary', 'tertiary', 'draws']) assert.equal(sk[t].length, 0);
+  for (const m of [sk.spineMask, sk.drawMask, sk.drainageArea])
+    for (const v of m) assert.equal(v, 0);
+});
+
+// Pure tilted planar hillside: constant gradient, zero convexity. Every D8
+// lane runs straight uphill in parallel; the tpiFine gate must reject them all.
+// 48x48 at 5 m/px: converged lanes clear secondary/tertiary but not primary.
+const planarPatch = (w, h, mpp) => {
+  const elev = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++)
+    elev[y * w + x] = 300 + 8 * y / (h - 1);
+  return mk(w, h, mpp, elev);
+};
+test('planar ramp: zero primary/secondary/tertiary, no parallel lanes', () => {
+  const sk = getRidgeSkeleton(planarPatch(48, 48, 5));
+  assert.equal(sk.primary.length, 0);
+  assert.equal(sk.secondary.length, 0);
+  assert.equal(sk.tertiary.length, 0);
 });
 
 test('WeakMap cache returns the identical object for the same patch', () => {
@@ -253,11 +256,10 @@ test('opts override the tuned defaults and are cached per (patch, opts)', () => 
   const patch = ridgePatch(512, 128, 15);
   const base = getRidgeSkeleton(patch);
   // A primary threshold above the crest's whole catchment empties the tier.
-  const strictOpts = {
-    tiers: [{ key: 'primary', areaM2: 5e6, minLengthM: 220 },
-      { key: 'secondary', areaM2: 2e6, minLengthM: 130 },
-      { key: 'tertiary', areaM2: 8e5, minLengthM: 80 }],
-  };
+  const strictOpts = { tiers: [
+    { key: 'primary', areaM2: 5e6, minLengthM: 220 },
+    { key: 'secondary', areaM2: 2e6, minLengthM: 130 },
+    { key: 'tertiary', areaM2: 8e5, minLengthM: 80 }] };
   const strict = getRidgeSkeleton(patch, strictOpts);
   assert.equal(strict.primary.length, 0);
   assert.ok(base.primary.length >= 1);

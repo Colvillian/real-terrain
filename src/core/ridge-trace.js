@@ -3,9 +3,9 @@
 // order, so the strongest spine claims its neighborhood first; every accepted
 // chain dilates its pixels into `claimed`, and any lower-accumulation parallel
 // sibling that enters the buffer is skipped (or terminated mid-walk) instead of
-// hatching 1–2 px beside the spine. An optional relief gate (tpiBroad <= 0)
-// drops headwaters on flat ground so valley floors never light up the lowest
-// tier. Pure math: no DOM, no MapLibre, no window.
+// hatching 1–2 px beside the spine. An optional relief gate (field <= 0) drops
+// headwaters: fine-convexity deficit (plus tpiBroad for the relief tier), so
+// planar slopes and valley floors never light up a tier. Pure math, no DOM.
 
 const NB8 = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
 
