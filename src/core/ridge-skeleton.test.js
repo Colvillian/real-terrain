@@ -201,6 +201,22 @@ test('broad flat-topped dome: clean 1-px tree polylines, zero hairpins', () => {
   assert.ok(maxStep <= 1.6, `polyline steps up to ${maxStep.toFixed(2)} px — not 1-px wide`);
 });
 
+test('lateral exclusion: dome spines stay clean, zero parallel hatching', () => {
+  const sk = getRidgeSkeleton(domePatch());
+  assert.ok(sk.primary.length >= 1, 'no crest traced across the dome');
+  const W = 512, H = 128;
+  for (const t of ['primary', 'secondary', 'tertiary']) {
+    const pts = sk[t].map((l) => l.map((p) => [p.u * W, p.v * H]));
+    for (let i = 0; i < pts.length; i++)
+      for (let j = i + 1; j < pts.length; j++) {
+        let d = Infinity;
+        for (const a of pts[i])
+          for (const b of pts[j]) d = Math.min(d, Math.hypot(a[0] - b[0], a[1] - b[1]));
+        assert.ok(d > 2, `${t}: lines ${i}/${j} packed within 2 px — hatched block`);
+      }
+  }
+});
+
 test('saddle bridge: stitches a split crest across a short raised saddle', () => {
   const W = 512, H = 128;
   const patch = saddlePatch();

@@ -10,16 +10,18 @@
 import { boxMean } from './grid-filters.js';
 import { d8FlowAccumulation } from './flow-accum.js';
 import { bridgeSaddles } from './saddle-bridge.js';
+import { traceTierChains } from './ridge-trace.js';
 
 const CACHE = new WeakMap();
 
 // Tier ladder. areaM2: accumulation threshold in m² (divided by mpp², so the
 // same physical catchment selects the same pixels at any resolution);
-// minLengthM: stray-fragment prune.
+// minLengthM: stray-fragment prune. relief: gate headwaters on tpiBroad > 0
+// (positive broad-scale relief) so flat valley floors never light up.
 const TIERS = [
   { key: 'primary', areaM2: 60000, minLengthM: 220 },
   { key: 'secondary', areaM2: 12000, minLengthM: 120 },
-  { key: 'tertiary', areaM2: 8000, minLengthM: 70 },
+  { key: 'tertiary', areaM2: 4500, minLengthM: 55, relief: true },
 ];
 const DRAW_AREA_M2 = 15000;   // valley/draw bottoms: creek & side-draw axes
 const PRE_SMOOTH_M = 30;      // per-pass boxMean radius (metres), applied twice
@@ -27,43 +29,16 @@ const SPINE_SMOOTH_M = 45;    // light ~45 m smoothing of the spine mask
 const DRAW_SMOOTH_M = 45;     // ~45 m smoothing of the draw-bottom mask
 const DRAIN_SMOOTH_M = 30;    // light ~30 m smoothing of the watershed field
 const SUPPRESS_RAD = 2;       // px dilation: lower tiers never re-trace on top
-const NB8 = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
+const LATERAL_RAD = 2;        // px dilation: same-tier parallel siblings excluded
+const TPI_BROAD_M = 280;      // broad TPI radius (metres) for the relief gate
 
-// Walk one tier's D8 parent tree: headwaters follow dir to the peak, a
-// higher-tier junction, or a visited pixel. Optionally bridges short saddle
-// gaps between chain endpoints (elevation-sampled, direction-gated), then
-// smooths and prunes by length.
+// Walk one tier's D8 parent tree via traceTierChains (descending-accumulation
+// headwaters + lateral exclusion), optionally bridge short saddle gaps between
+// chain endpoints, then smooth and prune by length.
 function traceTree(acc, dir, width, height, mpp, th, minLengthM,
-  tierOf, tierIdx, suppress, field, bridge) {
-  const n = width * height;
-  const active = new Uint8Array(n);
-  const seen = new Uint8Array(n);
-  for (let i = 0; i < n; i++)
-    active[i] = acc[i] >= th && !(suppress && suppress[i]) ? 1 : 0;
-  let chains = [];
-  for (let s = 0; s < n; s++) {
-    if (!active[s]) continue;
-    const sx = s % width, sy = (s - sx) / width;
-    let feeder = false;
-    for (const [ox, oy] of NB8) {
-      const px = sx + ox, py = sy + oy;
-      if (px < 0 || px >= width || py < 0 || py >= height) continue;
-      const j = py * width + px;
-      if (active[j] && dir[j] === s) { feeder = true; break; }
-    }
-    if (feeder) continue;
-    const pts = [s];
-    seen[s] = 1;
-    for (;;) {
-      const d = dir[pts[pts.length - 1]];
-      if (d < 0) break; // peak/sink: the walk ends here
-      if (tierOf && tierOf[d] > 0) { pts.push(d); break; } // snap to junction
-      if (seen[d] || !active[d]) break;
-      seen[d] = 1;
-      pts.push(d);
-    }
-    if (pts.length >= 2) chains.push(pts);
-  }
+  tierOf, tierIdx, suppress, field, bridge, claimed, reliefGate, dilateRad) {
+  let chains = traceTierChains(acc, dir, width, height, th,
+    tierOf, suppress, claimed, reliefGate, dilateRad);
   if (bridge) chains = bridgeSaddles(chains, field, width, height, bridge);
   const out = [];
   for (const pts of chains) {
@@ -181,6 +156,15 @@ export function getRidgeSkeleton(patch, opts = {}) {
   d8FlowAccumulation(inv, width, height, dir, true);
   const cellM2 = mpp * mpp;
 
+  // Broad-scale TPI for the tertiary relief gate: positive = on a ridge, so
+  // flat valley floors never light up the lowest tier.
+  const tpiBroad = new Float32Array(n);
+  {
+    const meanBroad = boxMean(smooth, width, height,
+      Math.max(1, Math.round(TPI_BROAD_M / mpp)));
+    for (let i = 0; i < n; i++) tpiBroad[i] = smooth[i] - meanBroad[i];
+  }
+
   const tiersOut = {};
   const stats = {};
   const tierOf = new Int8Array(n); // 0 = untraced; tier index once traced
@@ -188,9 +172,10 @@ export function getRidgeSkeleton(patch, opts = {}) {
   let tierIdx = 0;
   for (const tier of tiers) {
     tierIdx++;
+    const claimed = new Uint8Array(n); // fresh lateral buffer per tier
     const lines = traceTree(acc, dir, width, height, mpp,
       tier.areaM2 / cellM2, tier.minLengthM, tierOf, tierIdx, suppress,
-      smooth, saddle);
+      smooth, saddle, claimed, tier.relief ? tpiBroad : null, LATERAL_RAD);
     tiersOut[tier.key] = lines;
     stats[tier.key] = lines.length;
     const fresh = linesToMask(lines, width, height);
@@ -203,7 +188,7 @@ export function getRidgeSkeleton(patch, opts = {}) {
   const dirDraw = new Int32Array(n);
   const accDraw = d8FlowAccumulation(smooth, width, height, dirDraw);
   const draws = traceTree(accDraw, dirDraw, width, height, mpp,
-    drawAreaM2 / cellM2, drawMinLengthM, null, 0, null);
+    drawAreaM2 / cellM2, drawMinLengthM, null, 0, null, null, null, null, 0);
   stats.draws = draws.length;
 
   // 4. Continuous masks for physics — smoothed, 0..1, never 1-px rails.
