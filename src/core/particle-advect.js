@@ -25,16 +25,17 @@
 // bright cyan at the front and fades back to its thermal colour after
 // stabilizing. Reset to 0 on respawn.
 
+import { createProximitySensor, decaySpikes, senseProximity } from './particle-proximity.js';
+
 export const TRAIL = 3; // ring-buffer depth — tight 3-point curved tails
 
 // Front-spike constants: speed gate, turn sharpness ramp, convergence and
-// separation spike ramps, and the exponential decay time constant.
+// separation spike ramps. The decay constant lives in particle-proximity.js.
 const SPIKE_SPEED = 0.25;   // m/s: below this the air is calm — no spikes
 const TURN_LO = 0.15;       // rad: heading change per step where turns open
 const TURN_HI = 0.60;       // rad: heading change where a turn fully spikes
 const CONV_SPIKE = 0.55;    // convergence/clash (0..1) where collide spikes
 const SEP_SPIKE = 0.50;     // separation (0..1) where part spikes
-const SPIKE_DECAY = 1.4;    // s: e-folding decay time in steady flow
 
 function nextRandom(pool) {
   // LCG identical in spirit to synthElevation: deterministic per seed.
@@ -175,6 +176,7 @@ export function stepParticles(pool, field, dtSec, opts = {}) {
   pool._sample = (pool._sample + 1) % trailEvery;
   const record = pool._sample === 0;
   if (record) pool._head = (pool._head + 1) % TRAIL;
+  decaySpikes(pool, active, dtSec);
 
   for (let i = 0; i < active; i++) {
     const px = pool.x[i] * (width - 1);
@@ -205,13 +207,9 @@ export function stepParticles(pool, field, dtSec, opts = {}) {
     pool.speed[i] = Math.hypot(fvx, fvy);
     pool.thermal[i] = sampleBilinear(thermalDrive, width, height, px, py);
 
-    // Front spikes: decay first, then spike. collide rises on sharp heading
-    // turns or strong convergence/clash; part rises on strong separation in
-    // living air (sunlit heating or active wind) — calm night stays pure
-    // blue. Steady flow leaves both decaying exponentially back to 0.
-    const decay = Math.exp(-dtSec / SPIKE_DECAY);
-    pool.collide[i] *= decay;
-    pool.part[i] *= decay;
+    // Front spikes: collide rises on sharp heading turns or strong
+    // convergence/clash; part on strong separation in living air — calm night
+    // stays pure blue. Both decay exponentially in steady flow (decaySpikes).
     if (pool.speed[i] > SPIKE_SPEED) {
       const h = Math.atan2(fvy, fvx);
       const prevH = pool.heading[i];
@@ -249,6 +247,8 @@ export function stepParticles(pool, field, dtSec, opts = {}) {
       pushTrail(pool, i);
     }
   }
+  if (!pool._prox) pool._prox = createProximitySensor(pool.count);
+  senseProximity(pool, field, dtSec, pool._prox, { activeCount: active });
 }
 
 // Read a particle's trail oldest->newest into `out` (a flat [x0,y0,x1,y1,...]

@@ -49,20 +49,32 @@ export function turbTint(rgb, turb) {
   ];
 }
 
-export const PINK = [255, 45, 195];          // collision front spike
+export const PINK = [255, 80, 220];          // collision front spike — hot neon
 export const BRIGHT_CYAN = [0, 235, 255];    // parting front spike
+const PINK_HOT = [255, 190, 240];            // white-hot core of a flaring front
+const FLARE_LO = 0.3;                        // collide where exaggeration opens
+const FLARE_GAIN = 0.45;                     // white-hot blend at collide = 1
 
-// Front spike tint: blend toward bright pink by collide and bright cyan by
+// Front spike tint: blend toward hot neon pink by collide and bright cyan by
 // part, pink winning ties and overlaps, so a colliding tadpole reads pink and
-// a parting one reads cyan. Both decay to 0 in steady flow, fading the tadpole
-// cleanly back to its thermal/neutral colour.
+// a parting one reads cyan. Above collide 0.3 the pink lifts toward a
+// white-hot core, so flaring tadpoles read as bright stretched ribbons — the
+// self-colored glow pass (PINK) and the tail strokes both carry the lift.
+// Zero-tail/stalled particles never arrive here with high collide: the
+// proximity sensor gates the flare by tail length, so no round polka dots.
+// Both decay to 0 in steady flow, fading the tadpole cleanly back to its
+// thermal/neutral colour.
 export function frontTint(rgb, collide, part) {
   const c = collide > 0 ? (collide > 1 ? 1 : collide) : 0;
   const p = part > 0 ? (part > 1 ? 1 : part) * (1 - c) : 0;
   if (c <= 0 && p <= 0) return rgb;
+  const hot = c > FLARE_LO ? (c - FLARE_LO) / (1 - FLARE_LO) * FLARE_GAIN : 0;
   let r = rgb[0] + (PINK[0] - rgb[0]) * c;
   let g = rgb[1] + (PINK[1] - rgb[1]) * c;
   let b = rgb[2] + (PINK[2] - rgb[2]) * c;
+  r += (PINK_HOT[0] - r) * hot;
+  g += (PINK_HOT[1] - g) * hot;
+  b += (PINK_HOT[2] - b) * hot;
   r += (BRIGHT_CYAN[0] - r) * p;
   g += (BRIGHT_CYAN[1] - g) * p;
   b += (BRIGHT_CYAN[2] - b) * p;
