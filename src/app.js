@@ -130,8 +130,8 @@ function render() {
 
   viewport.setFlowField(field, patch.bounds);
   // Vector seams ride the same solve: magenta collision seams and blue
-  // parting seams, skeleton-guided for continuity, drawn whenever Flow is on.
-  viewport.setFlowSeams(extractFlowSeams(patch, diag, getRidgeSkeleton(patch)));
+  // parting seams, pure rotor hysteresis, drawn whenever Flow is on.
+  viewport.setFlowSeams(extractFlowSeams(patch, diag));
   // Thermal plumes ride the same coupled wind solve the ground flow uses.
   viewport.setThermalField(field);
   // Aloft canopy: terrain layer is WeakMap-cached per patch, so a weather

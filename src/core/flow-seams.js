@@ -1,25 +1,26 @@
 // src/core/flow-seams.js — pure vector seam extractor for the collision &
 // parting read. Lightly smooths the rotor map (~45 m) and the diffuse
-// parting map (~15 m) so DEM pixel noise doesn't shatter a continuous front, adds a light
-// (~18%) continuous weight from the cached ridge skeleton's smoothed
-// spineMask to bridge shallow 15 m bumps along real collision fronts — never
-// snapping seams onto 1-px polylines, so wind-speed and sun-angle changes
-// still physically migrate the seams across the slope — and traces both into
-// continuous polylines with the shared tracer in strict gradient mode.
-// Per-vertex strength rides along so the renderer can taper seam ends
-// smoothly instead of drawing blunt chopped bars. The skeleton never fakes
-// collisions: the boost gate sits above the calm max, so where rotorSmooth is
-// 0 (calm air, aligned flow) the guided field stays strictly 0.
-// Pure math: no DOM, no MapLibre, no window. Node-testable.
+// parting map (~15 m) so DEM pixel noise doesn't shatter a continuous front,
+// then traces both into continuous polylines with the shared tracer in
+// strict gradient mode. Both maps get the same light ~15 m smoothing so
+// DEM pixel noise can't shatter a continuous front. Rotor seams trace PURE
+// smoothed rotor with hysteresis — the mask opens at 0.12, but a polyline
+// only survives when its peak vertex reaches 0.18 — so subtle 0 mph fronts
+// read as slim continuous lines while speckle never does. The light radius
+// matters: the 0 mph warm-vs-shaded collision is a narrow shadow-terminator
+// band that heavy smoothing would dilute below the trace mask. No skeleton
+// pull: seams follow the energy and shift/expand freely when wind is tuned.
+// Per-vertex strength carries the raw physical magnitude (0..1) straight to
+// the renderer, which maps it to tapered opacity and width — never
+// re-normalized. Pure math: no DOM, no MapLibre, no window. Node-testable.
 
 import { boxMean } from './grid-filters.js';
 import { traceRidgeLines } from './line-tracer.js';
 
-const SMOOTH_M = 45;           // light smoothing radius for rotor (metres)
-const PARTING_SMOOTH_M = 15;   // parting is diffuse divergence: lighter smoothing
-const BOOST_GATE = 0.36;       // rotorSmooth above which the skeleton weight applies
-const BOOST = 0.18;            // light continuity weight along spineMask (15–20%)
-const ROTOR_THRESHOLD = 0.38;  // calm 0 mph air (max rotor ~0.35) never traces
+const SMOOTH_M = 15;           // light smoothing radius for rotor (metres)
+const PARTING_SMOOTH_M = 15;   // parting is diffuse divergence: same radius
+const ROTOR_TRACE = 0.12;      // hysteresis: the rotor mask opens here
+const ROTOR_KEEP = 0.18;       // a polyline survives only if its peak >= this
 const ROTOR_MIN_M = 90;
 const PARTING_THRESHOLD = 0.28;
 const PARTING_MIN_M = 75;
@@ -46,28 +47,30 @@ function totalLengthM(lines, width, height, mpp) {
   return total;
 }
 
-// extractFlowSeams(patch, diagnostics, skeleton) →
+// Mean raw vertex strength across all polylines (0..1) — the HUD/diag read
+// of how hard the traced seams are actually firing.
+function meanStrength(lines) {
+  let sum = 0, count = 0;
+  for (const line of lines) {
+    for (const p of line) { sum += p.strength; count++; }
+  }
+  return count ? sum / count : 0;
+}
+
+// extractFlowSeams(patch, diagnostics) →
 // { rotorSeams, partingSeams, stats }. diagnostics carries the rotor/parting
-// Float32Arrays from computeFlowDiagnostics; skeleton is the cached
-// getRidgeSkeleton(patch) result (spineMask only).
-export function extractFlowSeams(patch, diagnostics, skeleton) {
+// Float32Arrays from computeFlowDiagnostics. Rotor seams trace pure smoothed
+// rotor (hysteresis 0.12 → keep 0.18, min 90 m); parting seams trace the
+// smoothed parting map (0.28, min 75 m). Vertex strength is the raw
+// physical magnitude, never re-normalized.
+export function extractFlowSeams(patch, diagnostics) {
   const { width, height, metersPerPixel: mpp } = patch;
   const rotorSmooth = smoothClamped(diagnostics.rotor, width, height, mpp, SMOOTH_M);
   const partingSmooth = smoothClamped(diagnostics.parting, width, height, mpp, PARTING_SMOOTH_M);
-  // Skeleton-guided rotor continuity: the boost only ever scales existing
-  // collision energy above the gate — calm energy stays exactly as-is.
-  const rotorGuided = new Float32Array(width * height);
-  const mask = skeleton.spineMask;
-  for (let i = 0; i < rotorGuided.length; i++) {
-    const v = rotorSmooth[i];
-    rotorGuided[i] = v >= BOOST_GATE
-      ? Math.min(1, v * (1 + BOOST * mask[i]))
-      : v;
-  }
-  const rotorSeams = traceRidgeLines(rotorGuided, width, height, mpp, {
-    threshold: ROTOR_THRESHOLD, minLengthM: ROTOR_MIN_M, smoothPasses: 2,
+  const rotorSeams = traceRidgeLines(rotorSmooth, width, height, mpp, {
+    threshold: ROTOR_TRACE, minLengthM: ROTOR_MIN_M, smoothPasses: 2,
     crestMode: 'gradient',
-  });
+  }).filter((line) => line.some((p) => p.strength >= ROTOR_KEEP));
   const partingSeams = traceRidgeLines(partingSmooth, width, height, mpp, {
     threshold: PARTING_THRESHOLD, minLengthM: PARTING_MIN_M, smoothPasses: 2,
     crestMode: 'gradient',
@@ -79,6 +82,7 @@ export function extractFlowSeams(patch, diagnostics, skeleton) {
       partingSeams: partingSeams.length,
       rotorLenM: totalLengthM(rotorSeams, width, height, mpp),
       partingLenM: totalLengthM(partingSeams, width, height, mpp),
+      rotorMeanStrength: meanStrength(rotorSeams),
     },
   };
 }

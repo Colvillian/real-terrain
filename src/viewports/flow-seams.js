@@ -1,14 +1,15 @@
-// src/viewports/flow-seams.js — 3D grounded vector seams: bold magenta
-// collision seams and clean blue parting seams traced from the flow
-// diagnostics, every vertex projected through the live camera at exact ground
-// elevation + ~2.5 m AGL so the lines hug the rock without z-fighting or
-// floating. Tapered ribbons: per-segment width and alpha scale with the
-// vertex strength and ramp in over the first/last ~12% of vertices, so ends
-// fade out instead of ending in blunt chopped bars. Layered soft outer glow +
-// crisp bright inner core, theme-aware palette (deep magenta/cobalt on light
-// basemaps, bright magenta/sky-blue on dark), opacity scaled by the HUD
-// slider. Static geometry: redraws on camera move and on data changes — no
-// rAF loop, nothing stalls while Flow is off.
+// src/viewports/flow-seams.js — 3D grounded vector seams: magenta collision
+// seams and clean blue parting seams traced from the flow diagnostics, every
+// vertex projected through the live camera at exact ground elevation + ~2.5 m
+// AGL so the lines hug the rock without z-fighting or floating.
+// Magnitude-driven ribbons: raw vertex strength maps smoothly to both alpha
+// and stroke width (slim translucent subtle clashes through broad bold vivid
+// wind-amplified fronts), scaled by the HUD Opacity slider and tapered to
+// zero over the first/last ~20% of each polyline so ends fade out and short
+// segments never puff into round dots. Soft outer glow + crisp bright core,
+// theme-aware palette (deep magenta/cobalt on light basemaps, bright
+// magenta/sky-blue on dark). Static geometry: redraws on camera move and on
+// data changes — no rAF loop, nothing stalls while Flow is off.
 
 import { project3 } from './proj3.js';
 import { elevationAt } from '../core/terrain.js';
@@ -21,12 +22,44 @@ const PALETTES = {
 };
 const LIFT = 2.5; // m AGL above the rock: grounded, never z-fighting or floating
 
-// Draw order: parting first so collision seams land on top. Glow widths
-// 10–14 px (rotor) / 7–10 px (parting); cores 2.5–4.5 px / 2–3 px, all
-// scaled per segment by seam strength s ∈ [0,1].
+// Magnitude stops: raw vertex strength (0..1) → [coreAlpha, coreWidth,
+// glowAlpha, glowWidth], piecewise-linear between stops. Subtle 0 mph
+// clashes (~0.20–0.35) stay slim and translucent; wind-amplified fronts
+// (~0.65–1.00) go broad, bold and vivid. Every value scales by the HUD
+// Opacity slider and tapers to zero over the first/last ~20% of each
+// polyline, so short segments never puff into round dots.
+const ROTOR_STOPS = [
+  [0.00, 0.10, 1.2, 0.04, 3.0],
+  [0.20, 0.20, 1.6, 0.07, 4.0],
+  [0.35, 0.35, 2.2, 0.11, 6.0],
+  [0.50, 0.55, 3.0, 0.15, 8.0],
+  [0.65, 0.72, 3.8, 0.19, 10.0],
+  [1.00, 0.95, 5.0, 0.25, 13.0],
+];
+const PARTING_STOPS = [
+  [0.00, 0.30, 1.4, 0.10, 4.0],
+  [0.30, 0.55, 2.0, 0.16, 6.0],
+  [0.60, 0.75, 2.6, 0.22, 8.0],
+  [1.00, 0.90, 3.2, 0.28, 10.0],
+];
+
+// Piecewise-linear stop interpolation at strength s → [alpha, width,
+// glowAlpha, glowWidth].
+function stopsAt(stops, s) {
+  let k = 1;
+  while (k < stops.length - 1 && stops[k][0] < s) k++;
+  const a = stops[k - 1], b = stops[k];
+  const t = b[0] > a[0] ? (s - a[0]) / (b[0] - a[0]) : 0;
+  return [
+    a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t,
+    a[3] + (b[3] - a[3]) * t, a[4] + (b[4] - a[4]) * t,
+  ];
+}
+
+// Draw order: parting first so collision seams land on top.
 const TIERS = [
-  { key: 'partingSeams', color: 'parting', glowW: 7, glowBW: 3, glowA: 0.14, glowBA: 0.18, coreW: 2, coreBW: 1, coreA: 0.70, coreBA: 0.30 },
-  { key: 'rotorSeams', color: 'rotor', glowW: 10, glowBW: 4, glowA: 0.16, glowBA: 0.22, coreW: 2.5, coreBW: 2, coreA: 0.75, coreBA: 0.25 },
+  { key: 'partingSeams', color: 'parting', stops: PARTING_STOPS },
+  { key: 'rotorSeams', color: 'rotor', stops: ROTOR_STOPS },
 ];
 
 export class FlowSeams {
@@ -101,23 +134,20 @@ export class FlowSeams {
     }
   }
 
-  // Tapered ribbon: per-segment width and alpha scale with the vertex
-  // strength, and the first/last ~12% of vertices ramp in from zero so seam
-  // ends fade out instead of ending in blunt chopped bars.
+  // Magnitude-driven tapered ribbon: per-segment alpha and width come from
+  // the raw vertex strength through the tier's stops, and both taper to
+  // zero over the first/last ~20% of vertices so seam ends fade out and
+  // short segments never puff into round dots.
   _ribbon(pts, line, rgb, tier) {
     const n = line.length;
-    const ramp = Math.max(2, Math.round(n * 0.12));
-    const w = (k) => {
-      const t = Math.min(1, k / ramp, (n - 1 - k) / ramp);
-      const s = line[k].strength;
-      return t * (s > 1 ? 1 : s < 0 ? 0 : s);
-    };
+    const ramp = Math.max(2, Math.round(n * 0.20));
     for (let k = 0; k < n - 1; k++) {
-      const s = (w(k) + w(k + 1)) / 2;
-      this._seg(pts, k, `rgba(${rgb}, ${(tier.glowA + tier.glowBA * s) * this.opacity})`,
-        tier.glowW + tier.glowBW * s);
-      this._seg(pts, k, `rgba(${rgb}, ${(tier.coreA + tier.coreBA * s) * this.opacity})`,
-        tier.coreW + tier.coreBW * s);
+      const t = Math.min(1, k / ramp, (n - 1 - k) / ramp);
+      const s = (line[k].strength + line[k + 1].strength) * 0.5;
+      const cs = s > 1 ? 1 : s < 0 ? 0 : s;
+      const [ca, cw, ga, gw] = stopsAt(tier.stops, cs);
+      this._seg(pts, k, `rgba(${rgb}, ${ga * this.opacity * t})`, gw * t);
+      this._seg(pts, k, `rgba(${rgb}, ${ca * this.opacity * t})`, cw * t);
     }
   }
 

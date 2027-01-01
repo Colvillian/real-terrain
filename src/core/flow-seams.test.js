@@ -2,7 +2,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeTerrainPatch } from './terrain.js';
-import { getRidgeSkeleton } from './ridge-skeleton.js';
 import { extractFlowSeams } from './flow-seams.js';
 
 const W = 64, H = 96, MPP = 15;
@@ -39,32 +38,51 @@ const zeroDiag = () => ({
   rotor: new Float32Array(W * H), parting: new Float32Array(W * H),
 });
 
-test('all-zero diagnostics never fake seams, even over a live spineMask', () => {
+// The extractor's 15 m rotor smoothing (1 px box at 15 m/px) dilutes a
+// halfWidth-4 triangular band's peak to ~0.87× its input top, so these tops
+// are chosen against the smoothed scale: 0.17 → ~0.147 (traces, dies in the
+// hysteresis keep-filter), 0.35 → ~0.30 (survives), 0.9 → ~0.78 (bold).
+
+test('all-zero diagnostics never fake seams', () => {
   const patch = ridgePatch();
-  const sk = getRidgeSkeleton(patch);
-  assert.ok([...sk.spineMask].some((v) => v > 0), 'test needs a live crest mask');
-  const seams = extractFlowSeams(patch, zeroDiag(), sk);
+  const seams = extractFlowSeams(patch, zeroDiag());
   assert.equal(seams.rotorSeams.length, 0);
   assert.equal(seams.partingSeams.length, 0);
 });
 
-test('calm 0 mph field (max rotor 0.35) traces zero rotor seams', () => {
-  // The gated calm morning: rotor peaks below the 0.38 threshold and under
-  // the 0.36 skeleton-boost gate, so even on the live spine nothing traces.
+test('hysteresis: a band above the trace threshold but below the keep peak dies', () => {
+  // Smoothed peak ~0.147: above the 0.12 trace mask, below the 0.18 keep —
+  // a polyline traces but its peak never reaches the keep bar, so nothing
+  // survives. Subtle speckle never becomes a seam.
   const patch = ridgePatch();
-  const sk = getRidgeSkeleton(patch);
+  const diag = zeroDiag();
+  diag.rotor.set(band(32, 4, 0.17));
+  const seams = extractFlowSeams(patch, diag);
+  assert.equal(seams.rotorSeams.length, 0, 'sub-keep band dies in hysteresis');
+});
+
+test('calm 0 mph field (peak 0.35) traces slim rotor seams at raw magnitude', () => {
+  // The un-gated calm morning: smoothed peak ~0.30 clears the 0.18 keep bar,
+  // so the subtle front traces — and its vertices carry the raw physical
+  // magnitude through, never re-normalized up to bold.
+  const patch = ridgePatch();
   const diag = zeroDiag();
   diag.rotor.set(band(32, 4, 0.35));
-  const seams = extractFlowSeams(patch, diag, sk);
-  assert.equal(seams.rotorSeams.length, 0, 'calm air invents no rotor seams');
+  const seams = extractFlowSeams(patch, diag);
+  assert.ok(seams.rotorSeams.length >= 1, 'calm front traces');
+  let max = 0;
+  for (const line of seams.rotorSeams) {
+    for (const p of line) if (p.strength > max) max = p.strength;
+  }
+  assert.ok(max >= 0.18 && max <= 0.35,
+    `raw magnitude preserved, not re-normalized (${max})`);
 });
 
 test('synthetic collision band along the ridge traces continuous rotorSeams', () => {
   const patch = ridgePatch();
-  const sk = getRidgeSkeleton(patch);
   const diag = zeroDiag();
   diag.rotor.set(band(32, 4, 0.9));
-  const seams = extractFlowSeams(patch, diag, sk);
+  const seams = extractFlowSeams(patch, diag);
   assert.ok(seams.rotorSeams.length >= 1, 'no rotor seam traced');
   const line = seams.rotorSeams[0];
   assert.ok(line.length >= 20, `seam too short to be continuous: ${line.length}`);
@@ -78,27 +96,25 @@ test('synthetic collision band along the ridge traces continuous rotorSeams', ()
 
 test('the rotor seam physically migrates when the collision band shifts', () => {
   // Changing wind (3 → 8 mph) moves the collision band; the seam must follow
-  // the energy, not snap to a fixed polyline.
+  // the energy, not snap to a fixed polyline (no skeleton pull).
   const patch = ridgePatch();
-  const sk = getRidgeSkeleton(patch);
   const diag = zeroDiag();
   const meanCol = (line) =>
     line.reduce((s, p) => s + p.u * W, 0) / line.length;
   diag.rotor.set(band(32, 4, 0.9));
-  const a = extractFlowSeams(patch, diag, sk).rotorSeams[0];
+  const a = extractFlowSeams(patch, diag).rotorSeams[0];
   diag.rotor.fill(0);
   diag.rotor.set(band(44, 4, 0.9));
-  const b = extractFlowSeams(patch, diag, sk).rotorSeams[0];
+  const b = extractFlowSeams(patch, diag).rotorSeams[0];
   assert.ok(meanCol(b) - meanCol(a) > 8,
     `seam did not migrate: ${meanCol(a).toFixed(1)} -> ${meanCol(b).toFixed(1)}`);
 });
 
 test('synthetic parting band traces continuous partingSeams', () => {
   const patch = ridgePatch();
-  const sk = getRidgeSkeleton(patch);
   const diag = zeroDiag();
   diag.parting.set(band(48, 5, 0.5));
-  const seams = extractFlowSeams(patch, diag, sk);
+  const seams = extractFlowSeams(patch, diag);
   assert.ok(seams.partingSeams.length >= 1, 'no parting seam traced');
   const line = seams.partingSeams[0];
   assert.ok(line.length >= 20, `seam too short to be continuous: ${line.length}`);
@@ -106,11 +122,10 @@ test('synthetic parting band traces continuous partingSeams', () => {
 
 test('every vertex stays in [0,1] with zero NaNs', () => {
   const patch = ridgePatch();
-  const sk = getRidgeSkeleton(patch);
   const diag = zeroDiag();
   diag.rotor.set(band(32, 4, 0.9));
   diag.parting.set(band(48, 5, 0.6));
-  const seams = extractFlowSeams(patch, diag, sk);
+  const seams = extractFlowSeams(patch, diag);
   for (const line of [...seams.rotorSeams, ...seams.partingSeams]) {
     for (const p of line) {
       assert.ok(p.u >= 0 && p.u <= 1, `u out of range: ${p.u}`);
