@@ -1,12 +1,14 @@
 // src/viewports/flow-seams.js — 3D grounded vector seams: bold magenta
 // collision seams and clean blue parting seams traced from the flow
 // diagnostics, every vertex projected through the live camera at exact ground
-// elevation + 5 m ASL so the lines hug the rock under any pitch. Layered soft
-// outer glow + crisp bright inner core, width and alpha boosted by seam
-// strength so collisions jump off the map, with a theme-aware palette (deep
-// magenta/cobalt on light basemaps, bright magenta/cyan-blue on dark).
-// Static geometry: redraws on camera move and on data changes — no rAF loop,
-// nothing stalls while Flow is off.
+// elevation + ~2.5 m AGL so the lines hug the rock without z-fighting or
+// floating. Tapered ribbons: per-segment width and alpha scale with the
+// vertex strength and ramp in over the first/last ~12% of vertices, so ends
+// fade out instead of ending in blunt chopped bars. Layered soft outer glow +
+// crisp bright inner core, theme-aware palette (deep magenta/cobalt on light
+// basemaps, bright magenta/sky-blue on dark), opacity scaled by the HUD
+// slider. Static geometry: redraws on camera move and on data changes — no
+// rAF loop, nothing stalls while Flow is off.
 
 import { project3 } from './proj3.js';
 import { elevationAt } from '../core/terrain.js';
@@ -17,11 +19,11 @@ const PALETTES = {
   // Dark basemaps (Hybrid/Sat/LiDAR): bright magenta, bright cyan-blue.
   dark: { rotor: '240, 76, 224', parting: '88, 196, 255' },
 };
-const LIFT = 5; // m ASL above the rock: strictly grounded, never floating
+const LIFT = 2.5; // m AGL above the rock: grounded, never z-fighting or floating
 
 // Draw order: parting first so collision seams land on top. Glow widths
 // 10–14 px (rotor) / 7–10 px (parting); cores 2.5–4.5 px / 2–3 px, all
-// boosted by seam strength s ∈ [0,1].
+// scaled per segment by seam strength s ∈ [0,1].
 const TIERS = [
   { key: 'partingSeams', color: 'parting', glowW: 7, glowBW: 3, glowA: 0.14, glowBA: 0.18, coreW: 2, coreBW: 1, coreA: 0.70, coreBA: 0.30 },
   { key: 'rotorSeams', color: 'rotor', glowW: 10, glowBW: 4, glowA: 0.16, glowBA: 0.22, coreW: 2.5, coreBW: 2, coreA: 0.75, coreBA: 0.25 },
@@ -94,23 +96,43 @@ export class FlowSeams {
       for (const line of this.seams[tier.key]) {
         const pts = this._project(line);
         if (pts.length < 4) continue;
-        // Seam strength: peak point value, clamped 0..1 — boosts width/alpha.
-        let s = 0;
-        for (const p of line) if (p.strength > s) s = p.strength;
-        s = s > 1 ? 1 : s < 0 ? 0 : s;
-        // Soft translucent outer glow, then the crisp bright inner core.
-        ctx.strokeStyle = `rgba(${rgb}, ${(tier.glowA + tier.glowBA * s) * this.opacity})`;
-        ctx.lineWidth = tier.glowW + tier.glowBW * s;
-        this._stroke(pts);
-        ctx.strokeStyle = `rgba(${rgb}, ${(tier.coreA + tier.coreBA * s) * this.opacity})`;
-        ctx.lineWidth = tier.coreW + tier.coreBW * s;
-        this._stroke(pts);
+        this._ribbon(pts, line, rgb, tier);
       }
     }
   }
 
+  // Tapered ribbon: per-segment width and alpha scale with the vertex
+  // strength, and the first/last ~12% of vertices ramp in from zero so seam
+  // ends fade out instead of ending in blunt chopped bars.
+  _ribbon(pts, line, rgb, tier) {
+    const n = line.length;
+    const ramp = Math.max(2, Math.round(n * 0.12));
+    const w = (k) => {
+      const t = Math.min(1, k / ramp, (n - 1 - k) / ramp);
+      const s = line[k].strength;
+      return t * (s > 1 ? 1 : s < 0 ? 0 : s);
+    };
+    for (let k = 0; k < n - 1; k++) {
+      const s = (w(k) + w(k + 1)) / 2;
+      this._seg(pts, k, `rgba(${rgb}, ${(tier.glowA + tier.glowBA * s) * this.opacity})`,
+        tier.glowW + tier.glowBW * s);
+      this._seg(pts, k, `rgba(${rgb}, ${(tier.coreA + tier.coreBA * s) * this.opacity})`,
+        tier.coreW + tier.coreBW * s);
+    }
+  }
+
+  _seg(pts, k, style, width) {
+    const { ctx } = this;
+    ctx.strokeStyle = style;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(pts[2 * k], pts[2 * k + 1]);
+    ctx.lineTo(pts[2 * k + 2], pts[2 * k + 3]);
+    ctx.stroke();
+  }
+
   // Project one polyline: pixel-centre coords → lon/lat at exact ground
-  // elevation + LIFT metres ASL through the live 3D camera.
+  // elevation + LIFT metres AGL through the live 3D camera.
   _project(line) {
     const west = this._west, dlon = this._dlon, north = this._north, dlat = this._dlat;
     const W = this.patch.width, H = this.patch.height;
@@ -123,14 +145,6 @@ export class FlowSeams {
       pts.push(this._p[0], this._p[1]);
     }
     return pts;
-  }
-
-  _stroke(pts) {
-    const { ctx } = this;
-    ctx.beginPath();
-    ctx.moveTo(pts[0], pts[1]);
-    for (let k = 2; k < pts.length; k += 2) ctx.lineTo(pts[k], pts[k + 1]);
-    ctx.stroke();
   }
 
   destroy() {

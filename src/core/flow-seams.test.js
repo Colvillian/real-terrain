@@ -48,6 +48,17 @@ test('all-zero diagnostics never fake seams, even over a live spineMask', () => 
   assert.equal(seams.partingSeams.length, 0);
 });
 
+test('calm 0 mph field (max rotor 0.35) traces zero rotor seams', () => {
+  // The gated calm morning: rotor peaks below the 0.38 threshold and under
+  // the 0.36 skeleton-boost gate, so even on the live spine nothing traces.
+  const patch = ridgePatch();
+  const sk = getRidgeSkeleton(patch);
+  const diag = zeroDiag();
+  diag.rotor.set(band(32, 4, 0.35));
+  const seams = extractFlowSeams(patch, diag, sk);
+  assert.equal(seams.rotorSeams.length, 0, 'calm air invents no rotor seams');
+});
+
 test('synthetic collision band along the ridge traces continuous rotorSeams', () => {
   const patch = ridgePatch();
   const sk = getRidgeSkeleton(patch);
@@ -63,6 +74,23 @@ test('synthetic collision band along the ridge traces continuous rotorSeams', ()
       (line[k].v - line[k - 1].v) * H);
     assert.ok(step <= 2, `gap at vertex ${k}: ${step.toFixed(2)} px`);
   }
+});
+
+test('the rotor seam physically migrates when the collision band shifts', () => {
+  // Changing wind (3 → 8 mph) moves the collision band; the seam must follow
+  // the energy, not snap to a fixed polyline.
+  const patch = ridgePatch();
+  const sk = getRidgeSkeleton(patch);
+  const diag = zeroDiag();
+  const meanCol = (line) =>
+    line.reduce((s, p) => s + p.u * W, 0) / line.length;
+  diag.rotor.set(band(32, 4, 0.9));
+  const a = extractFlowSeams(patch, diag, sk).rotorSeams[0];
+  diag.rotor.fill(0);
+  diag.rotor.set(band(44, 4, 0.9));
+  const b = extractFlowSeams(patch, diag, sk).rotorSeams[0];
+  assert.ok(meanCol(b) - meanCol(a) > 8,
+    `seam did not migrate: ${meanCol(a).toFixed(1)} -> ${meanCol(b).toFixed(1)}`);
 });
 
 test('synthetic parting band traces continuous partingSeams', () => {

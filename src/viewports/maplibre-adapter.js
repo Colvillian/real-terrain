@@ -31,7 +31,6 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._ridgesVisible = false; // Ridges HUD pill defaults off
     this._ridgeOpacity = 0.56;  // shared Opacity slider default
     this._seamOpacity = 0.56;   // shared Opacity slider default
-    this._seamsVisible = false; // legacy collision seams muted pending rewrite
     this._flowVisible = true;   // Flow pill defaults on
     this._hillshadeDir = null;  // sun-synced illumination direction (deg)
     this.map = new maplibregl.Map({
@@ -153,15 +152,15 @@ export class MapLibreAdapter extends ViewportAdapter {
   setFlowVisible(visible) {
     this._flowVisible = visible;
     this._flowSource.setVisible(visible);
+    this._seams?.setVisible(visible); // vector seams ride the Flow pill
   }
 
-  // Collision & parting vector seams: magenta rotors, blue partings. Muted
-  // by default (_seamsVisible false) while the seam renderer is rewritten;
-  // data from core/flow-seams.js, opacity shared slider.
+  // Collision & parting vector seams: magenta rotors, blue partings. Visible
+  // whenever Flow is on; data from core/flow-seams.js, opacity shared slider.
   setFlowSeams(seams) {
     this._seams = this._seams ?? new FlowSeams({ map: this.map, patch: this.patch });
     this._seams.setSeams(seams);
-    this._seams.setVisible(this._seamsVisible);
+    this._seams.setVisible(this._flowVisible);
     this._seams.setOpacity(this._seamOpacity);
   }
 
