@@ -1,30 +1,72 @@
-// src/viewports/flow-seams.js — 3D grounded vector seams: bold magenta
-// collision seams and clean blue parting seams traced from the flow
-// diagnostics, every vertex projected through the live camera at exact ground
-// elevation + 5 m ASL so the lines hug the rock under any pitch. Layered soft
-// outer glow + crisp bright inner core, width and alpha boosted by seam
-// strength so collisions jump off the map, with a theme-aware palette (deep
-// magenta/cobalt on light basemaps, bright magenta/cyan-blue on dark).
-// Static geometry: redraws on camera move and on data changes — no rAF loop,
-// nothing stalls while Flow is off.
+// src/viewports/flow-seams.js — 3D grounded vector seams: magenta collision
+// seams and clean blue parting seams traced from the flow diagnostics, every
+// vertex projected through the live camera at exact ground elevation + ~2.5 m
+// AGL so the lines hug the rock without z-fighting or floating.
+// Magnitude-driven ribbons: raw vertex strength maps smoothly to both alpha
+// and stroke width (slim translucent subtle clashes through sharp vivid
+// wind-amplified fronts), scaled by the HUD Opacity slider and tapered to
+// zero over the first/last ~20% of each polyline so ends fade out and short
+// segments never puff into round dots. Soft outer glow + crisp bright core,
+// theme-aware palette: deep magenta rotors and vivid electric-cyan partings
+// with a dark-navy halo on light Topo, bright magenta/sky-blue on dark.
+// Static geometry: redraws on camera move and on data changes — no rAF
+// loop, nothing stalls while the seams are hidden.
 
 import { project3 } from './proj3.js';
 import { elevationAt } from '../core/terrain.js';
 
 const PALETTES = {
-  // Light basemaps (Topo/Relief): deep magenta rotors, deep cobalt partings.
-  light: { rotor: '192, 40, 168', parting: '32, 116, 224' },
+  // Light basemaps (Topo/Relief): deep high-contrast magenta rotors, vivid
+  // electric-cyan partings with a subtle dark-navy outer halo so they pop
+  // over pale terrain without blending into creek lines.
+  light: { rotor: '160, 14, 140', parting: '0, 175, 255', partingHalo: '10, 42, 118' },
   // Dark basemaps (Hybrid/Sat/LiDAR): bright magenta, bright cyan-blue.
-  dark: { rotor: '240, 76, 224', parting: '88, 196, 255' },
+  dark: { rotor: '240, 76, 224', parting: '88, 196, 255', partingHalo: '24, 90, 205' },
 };
-const LIFT = 5; // m ASL above the rock: strictly grounded, never floating
+const LIFT = 2.5; // m AGL above the rock: grounded, never z-fighting or floating
 
-// Draw order: parting first so collision seams land on top. Glow widths
-// 10–14 px (rotor) / 7–10 px (parting); cores 2.5–4.5 px / 2–3 px, all
-// boosted by seam strength s ∈ [0,1].
+// Magnitude stops: raw vertex strength (0..1) → [coreAlpha, coreWidth,
+// glowAlpha, glowWidth], piecewise-linear between stops. Slim calibration:
+// core widths 1.6–3.0 px with the 1.0 core capped at 3.2 px, and a tight
+// subtle halo (~1 px wider, low alpha) so Topo contours stay crisp. Every
+// value scales by the HUD Opacity slider and tapers to zero over the
+// first/last ~20% of each polyline, so short segments never puff into dots.
+const ROTOR_STOPS = [
+  [0.15, 0.62, 1.6, 0.10, 2.4],
+  [0.35, 0.78, 2.1, 0.13, 3.0],
+  [0.60, 0.88, 2.6, 0.16, 3.6],
+  [0.85, 0.93, 3.0, 0.18, 4.0],
+  [1.00, 0.96, 3.2, 0.20, 4.4],
+];
+// Parting stops start at 0.15 (α 0.45 / 1.6 px) so the cyan split lines —
+// whose vertices average ~0.30–0.60 — stay visible over Topo without
+// drowning the creek lines: same slim 1.6–3.0 px band, cap 3.2 px at 1.0.
+const PARTING_STOPS = [
+  [0.15, 0.45, 1.6, 0.08, 2.4],
+  [0.30, 0.68, 2.1, 0.11, 3.0],
+  [0.55, 0.85, 2.6, 0.14, 3.6],
+  [1.00, 0.95, 3.2, 0.16, 4.2],
+];
+
+// Piecewise-linear stop interpolation at strength s → [alpha, width,
+// glowAlpha, glowWidth].
+function stopsAt(stops, s) {
+  let k = 1;
+  while (k < stops.length - 1 && stops[k][0] < s) k++;
+  const a = stops[k - 1], b = stops[k];
+  const t = b[0] > a[0] ? Math.min(1, Math.max(0, (s - a[0]) / (b[0] - a[0]))) : 0;
+  return [
+    a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t,
+    a[3] + (b[3] - a[3]) * t, a[4] + (b[4] - a[4]) * t,
+  ];
+}
+
+// Draw order: parting first so collision seams land on top. The halo key
+// picks the glow colour per tier: partings get the theme's dark-navy/cobalt
+// halo so the cyan core pops over pale Topo; rotors glow in their own hue.
 const TIERS = [
-  { key: 'partingSeams', color: 'parting', glowW: 7, glowBW: 3, glowA: 0.14, glowBA: 0.18, coreW: 2, coreBW: 1, coreA: 0.70, coreBA: 0.30 },
-  { key: 'rotorSeams', color: 'rotor', glowW: 10, glowBW: 4, glowA: 0.16, glowBA: 0.22, coreW: 2.5, coreBW: 2, coreA: 0.75, coreBA: 0.25 },
+  { key: 'partingSeams', color: 'parting', halo: 'partingHalo', stops: PARTING_STOPS },
+  { key: 'rotorSeams', color: 'rotor', halo: 'rotor', stops: ROTOR_STOPS },
 ];
 
 export class FlowSeams {
@@ -91,26 +133,45 @@ export class FlowSeams {
     ctx.lineJoin = 'round';
     for (const tier of TIERS) {
       const rgb = pal[tier.color];
+      const halo = pal[tier.halo] ?? rgb;
       for (const line of this.seams[tier.key]) {
         const pts = this._project(line);
         if (pts.length < 4) continue;
-        // Seam strength: peak point value, clamped 0..1 — boosts width/alpha.
-        let s = 0;
-        for (const p of line) if (p.strength > s) s = p.strength;
-        s = s > 1 ? 1 : s < 0 ? 0 : s;
-        // Soft translucent outer glow, then the crisp bright inner core.
-        ctx.strokeStyle = `rgba(${rgb}, ${(tier.glowA + tier.glowBA * s) * this.opacity})`;
-        ctx.lineWidth = tier.glowW + tier.glowBW * s;
-        this._stroke(pts);
-        ctx.strokeStyle = `rgba(${rgb}, ${(tier.coreA + tier.coreBA * s) * this.opacity})`;
-        ctx.lineWidth = tier.coreW + tier.coreBW * s;
-        this._stroke(pts);
+        this._ribbon(pts, line, rgb, halo, tier);
       }
     }
   }
 
+  // Magnitude-driven tapered ribbon: per-segment alpha and width come from
+  // the raw vertex strength through the tier's stops, the soft outer glow
+  // strokes in the tier's halo colour, and both taper to zero over the
+  // first/last ~20% of vertices so seam ends fade out and short segments
+  // never puff into round dots.
+  _ribbon(pts, line, rgb, halo, tier) {
+    const n = line.length;
+    const ramp = Math.max(2, Math.round(n * 0.20));
+    for (let k = 0; k < n - 1; k++) {
+      const t = Math.min(1, k / ramp, (n - 1 - k) / ramp);
+      const s = (line[k].strength + line[k + 1].strength) * 0.5;
+      const cs = s > 1 ? 1 : s < 0 ? 0 : s;
+      const [ca, cw, ga, gw] = stopsAt(tier.stops, cs);
+      this._seg(pts, k, `rgba(${halo}, ${ga * this.opacity * t})`, gw * t);
+      this._seg(pts, k, `rgba(${rgb}, ${ca * this.opacity * t})`, cw * t);
+    }
+  }
+
+  _seg(pts, k, style, width) {
+    const { ctx } = this;
+    ctx.strokeStyle = style;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(pts[2 * k], pts[2 * k + 1]);
+    ctx.lineTo(pts[2 * k + 2], pts[2 * k + 3]);
+    ctx.stroke();
+  }
+
   // Project one polyline: pixel-centre coords → lon/lat at exact ground
-  // elevation + LIFT metres ASL through the live 3D camera.
+  // elevation + LIFT metres AGL through the live 3D camera.
   _project(line) {
     const west = this._west, dlon = this._dlon, north = this._north, dlat = this._dlat;
     const W = this.patch.width, H = this.patch.height;
@@ -123,14 +184,6 @@ export class FlowSeams {
       pts.push(this._p[0], this._p[1]);
     }
     return pts;
-  }
-
-  _stroke(pts) {
-    const { ctx } = this;
-    ctx.beginPath();
-    ctx.moveTo(pts[0], pts[1]);
-    for (let k = 2; k < pts.length; k += 2) ctx.lineTo(pts[k], pts[k + 1]);
-    ctx.stroke();
   }
 
   destroy() {

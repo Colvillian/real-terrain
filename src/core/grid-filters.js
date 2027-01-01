@@ -110,3 +110,10 @@ export function slidingMinMax(src, width, height, radiusPx) {
   }
   return { min, max };
 }
+
+// Box max over a (2r+1)² window: the peak-preserving complement of boxMean.
+// Bridges 1–2 px gaps in thin crest lines without diluting peak strength, so
+// a subsequent boxMean smooths the bridged field into one clean centerline.
+export function boxMax(src, width, height, radiusPx) {
+  return slidingMinMax(src, width, height, radiusPx).max;
+}

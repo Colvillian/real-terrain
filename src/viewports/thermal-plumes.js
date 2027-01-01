@@ -69,8 +69,11 @@ export class ThermalPlumes {
 
   setVisible(visible) {
     this.visible = visible;
+    // Hide AND wipe: stopping the loop alone leaves the last frame frozen on
+    // screen, so the pill would look dead on the first click.
+    this.canvas.style.display = visible ? '' : 'none';
     if (visible) this._maybeStart();
-    else this._stop();
+    else { this._stop(); this.ctx.clearRect(0, 0, this._w, this._h); }
   }
 
   setDensity(density) {

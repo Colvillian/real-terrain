@@ -1,80 +1,175 @@
-// src/core/flow-seams.js — pure vector seam extractor for the collision &
-// parting read. Lightly smooths the rotor/parting diagnostic maps (~45 m) so
-// 15 m DEM pixel noise doesn't shatter a continuous front, boosts rotor
-// continuity along the cached ridge skeleton where real collision energy
-// exists, and traces both into continuous polylines with the shared tracer
-// in strict gradient mode (sparse, meaningful fronts — not every gentle
-// axis-local bump the cross-ridge skeleton mode would accept).
-// The skeleton never fakes collisions: where rotorSmooth is 0 (calm air,
-// aligned flow) the guided field stays strictly 0. Pure math: no DOM, no
-// MapLibre, no window. Node-testable.
+// src/core/flow-seams.js — true physical front contours, two honest sources.
+// (1) vSlope = 0 zero-crossings of the along-slope velocity, split by the sign
+// of local divergence into magenta collision fronts (div < 0) and cyan parting
+// lines (div > 0) — wind-driven leeward fronts and shadow-edge splits. (2) On
+// the ridge skeleton: sunlit head-on crest collisions on the primary spine,
+// where warm thermals climb UP both flanks (vSlope > 0 either side, never
+// crossing zero) while div < 0 piles air onto the crest. Uphill unit vectors
+// come from a
+// ~36 m boxMean'd DEM (ground flatter than 1.5° zeroes out); vSlope/div/
+// thermal fields are lightly smoothed so fronts sweep at mountain scale.
+// Strength scales monotonically with the real convergence/divergence and the
+// colliding thermal or synoptic momentum — never re-normalized downstream.
+// Night (thermalDrive <= 0 everywhere) traces strictly nothing. Pure math:
+// no DOM, no MapLibre, no window. Node-testable.
 
 import { boxMean } from './grid-filters.js';
-import { traceRidgeLines } from './line-tracer.js';
+import { traceZeroContours } from './iso-contour.js';
 
-const SMOOTH_M = 45;          // light smoothing radius (metres)
-const BOOST_GATE = 0.14;      // rotorSmooth above which the skeleton boost applies
-const BOOST = 0.45;           // continuity gain along spineMask
-const ROTOR_THRESHOLD = 0.20;
-const ROTOR_MIN_M = 100;
-const PARTING_THRESHOLD = 0.16;
-const PARTING_MIN_M = 90;
+const UP_M = 36;          // DEM smoothing for the uphill vectors (metres)
+const VSLOPE_M = 22;      // vSlope smoothing (metres)
+const DIV_M = 25;         // divergence smoothing (metres)
+const ENERGY_M = 30;      // local-speed energy smoothing (metres)
+const MOM_M = 30;         // synoptic-momentum smoothing (metres)
+const THERM_M = 30;       // thermal-drive / thermal-speed smoothing (metres)
+const FLAT = 0.0262;      // tan(1.5°): flatter ground has no uphill direction
+const CONV_DEAD = 0.004;  // s^-1: convergence deadband
+const DIV_DEAD = 0.004;   // s^-1: divergence deadband
+const ENERGY_DEAD = 0.3;  // m/s: local mean speed deadband (collision fronts)
+const PART_ENERGY_DEAD = 0.15; // m/s: parting energy deadband (hillside splits)
+const TD_MIN = 0.05;      // sunlit-heating gate on smoothed thermal drive
+const TS_MIN = 0.25;      // m/s: local opposing-thermal speed floor
+const TS_FULL = 1.8;      // m/s where the thermal-speed term saturates
+const CREST_FULL = 0.035; // s^-1 where the crest-convergence term saturates
+const CONV_FULL = 0.04;   // s^-1 where the convergence term saturates
+const MOM_FULL = 2.5;     // m/s where the momentum term saturates
+const MIN_M = 150;        // prune stubs shorter than this
+const PART_MIN_M = 110;   // m: hillside parting contour minimum length
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const px = (metres, mpp) => Math.max(1, Math.round(metres / mpp));
 
-// Smooth a diagnostic map and snap it back into 0..1: boxMean's summed-area
-// table can leave tiny negative residuals beside strong regions.
-function smoothClamped(map, width, height, mpp) {
-  const out = boxMean(map, width, height, Math.max(1, Math.round(SMOOTH_M / mpp)));
-  for (let i = 0; i < out.length; i++) out[i] = clamp01(out[i]);
-  return out;
-}
+// strength = 0.22 + 0.45·convergence + 0.40·momentum — monotone in the real
+// physics at the crossing (convergence of the front, momentum of the synoptic
+// wind driving the clash), never re-normalized downstream.
+const strength = (phys, mom) =>
+  clamp01(0.22 + 0.45 * clamp01(phys / CONV_FULL) + 0.40 * clamp01(mom / MOM_FULL));
 
-// Total polyline length in metres over the traced point arrays.
-function totalLengthM(lines, width, height, mpp) {
-  let total = 0;
-  for (const line of lines) {
-    for (let k = 1; k < line.length; k++) {
-      total += Math.hypot((line[k].u - line[k - 1].u) * width,
-        (line[k].v - line[k - 1].v) * height) * mpp;
+export function extractFlowSeams(patch, field, skeleton) {
+  const { width: W, height: H, metersPerPixel: mpp, elevation } = patch;
+  const { vx, vy, speed, synVx, synVy, thermalDrive, thermVx, thermVy } = field;
+  const es = boxMean(elevation, W, H, px(UP_M, mpp));
+  const ux = new Float32Array(W * H), uy = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      const gx = (es[x < W - 1 ? i + 1 : i] - es[x > 0 ? i - 1 : i]) /
+        ((Math.min(x + 1, W - 1) - Math.max(x - 1, 0)) * mpp);
+      const gy = (es[y < H - 1 ? i + W : i] - es[y > 0 ? i - W : i]) /
+        ((Math.min(y + 1, H - 1) - Math.max(y - 1, 0)) * mpp);
+      const m = Math.hypot(gx, gy);
+      if (m > FLAT) { ux[i] = gx / m; uy[i] = gy / m; }
     }
   }
-  return total;
-}
-
-// extractFlowSeams(patch, diagnostics, skeleton) →
-// { rotorSeams, partingSeams, stats }. diagnostics carries the rotor/parting
-// Float32Arrays from computeFlowDiagnostics; skeleton is the cached
-// getRidgeSkeleton(patch) result (spineMask only).
-export function extractFlowSeams(patch, diagnostics, skeleton) {
-  const { width, height, metersPerPixel: mpp } = patch;
-  const rotorSmooth = smoothClamped(diagnostics.rotor, width, height, mpp);
-  const partingSmooth = smoothClamped(diagnostics.parting, width, height, mpp);
-  // Skeleton-guided rotor continuity: the boost only ever scales existing
-  // collision energy — zero energy stays exactly zero.
-  const rotorGuided = new Float32Array(width * height);
-  const mask = skeleton.spineMask;
-  for (let i = 0; i < rotorGuided.length; i++) {
-    const v = rotorSmooth[i];
-    rotorGuided[i] = v > BOOST_GATE
-      ? Math.min(1, v * (1 + BOOST * mask[i]))
-      : v;
+  const vs = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) vs[i] = vx[i] * ux[i] + vy[i] * uy[i];
+  const vsS = boxMean(vs, W, H, px(VSLOPE_M, mpp));
+  const div = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      div[i] = ((vx[x < W - 1 ? i + 1 : i] - vx[x > 0 ? i - 1 : i]) +
+        (vy[y < H - 1 ? i + W : i] - vy[y > 0 ? i - W : i])) / (2 * mpp);
+    }
   }
-  const rotorSeams = traceRidgeLines(rotorGuided, width, height, mpp, {
-    threshold: ROTOR_THRESHOLD, minLengthM: ROTOR_MIN_M, smoothPasses: 2,
-    crestMode: 'gradient',
-  });
-  const partingSeams = traceRidgeLines(partingSmooth, width, height, mpp, {
-    threshold: PARTING_THRESHOLD, minLengthM: PARTING_MIN_M, smoothPasses: 2,
-    crestMode: 'gradient',
-  });
+  const divS = boxMean(div, W, H, px(DIV_M, mpp));
+  const enS = boxMean(speed, W, H, px(ENERGY_M, mpp));
+  const mom = new Float32Array(W * H);
+  if (synVx) {
+    for (let i = 0; i < W * H; i++) mom[i] = Math.hypot(synVx[i], synVy[i]);
+  }
+  const momS = boxMean(mom, W, H, px(MOM_M, mpp));
+  // Sunlit-neighborhood fields for the skeleton walk: smoothed thermal drive
+  // (the heating gate) and smoothed thermal-component speed (the opposing
+  // momentum the head-on collision actually carries).
+  const tdS = thermalDrive ? boxMean(thermalDrive, W, H, px(THERM_M, mpp)) : null;
+  let tsS = null;
+  if (tdS && thermVx) {
+    const ts = new Float32Array(W * H);
+    for (let i = 0; i < W * H; i++) ts[i] = Math.hypot(thermVx[i], thermVy[i]);
+    tsS = boxMean(ts, W, H, px(THERM_M, mpp));
+  }
+  const at = (x, y) =>
+    Math.min(H - 1, Math.max(0, Math.round(y))) * W +
+    Math.min(W - 1, Math.max(0, Math.round(x)));
+  const rotor = (x, y) => {
+    const i = at(x, y);
+    const conv = -divS[i];
+    return conv > CONV_DEAD && enS[i] > ENERGY_DEAD ? strength(conv, momS[i]) : null;
+  };
+  const parting = (x, y) => {
+    const i = at(x, y);
+    return divS[i] > DIV_DEAD && enS[i] > PART_ENERGY_DEAD
+      ? strength(divS[i], momS[i]) : null;
+  };
+  const toLines = (runs) => runs.map((run) => run.map(([x, y, w]) => ({
+    u: x / (W - 1), v: y / (H - 1), strength: w,
+  })));
+  const rotorSeams = toLines(traceZeroContours(vsS, W, H, mpp,
+    { classify: rotor, minLengthM: MIN_M }));
+  const partingSeams = toLines(traceZeroContours(vsS, W, H, mpp,
+    { classify: parting, minLengthM: PART_MIN_M }));
+  // Skeleton walk: contiguous runs of crest vertices where the real field
+  // confirms a head-on collision (convergence, sunlit heating, opposing
+  // thermal speed). Strong uniform wind flattens crest convergence to zero,
+  // so the walk hands off cleanly to the downwind vSlope = 0 contour.
+  const idx = (u, v) => at(u * W - 0.5, v * H - 0.5);
+  const walk = (lines, ok, wOf) => {
+    const out = [];
+    for (const line of lines ?? []) {
+      let run = [];
+      const flush = () => {
+        let m = 0;
+        for (let k = 1; k < run.length; k++) {
+          m += Math.hypot((run[k].u - run[k - 1].u) * W,
+            (run[k].v - run[k - 1].v) * H) * mpp;
+        }
+        if (run.length >= 2 && m >= MIN_M) out.push(run);
+        run = [];
+      };
+      for (const p of line) {
+        const i = idx(p.u, p.v);
+        const w = ok(i) ? wOf(i) : null;
+        if (w == null) flush(); else run.push({ u: p.u, v: p.v, strength: w });
+      }
+      flush();
+    }
+    return out;
+  };
+  const totalM = (lines) => {
+    let t = 0;
+    for (const line of lines) {
+      for (let k = 1; k < line.length; k++) {
+        t += Math.hypot((line[k].u - line[k - 1].u) * W,
+          (line[k].v - line[k - 1].v) * H) * mpp;
+      }
+    }
+    return t;
+  };
+  // Cyan provenance split: with the draw walk gone every parting line is a
+  // hillside split off the vSlope = 0 contour; partingDraw stays 0.
+  const hillsideN = partingSeams.length;
+  const hillsideLenM = totalM(partingSeams);
+  if (skeleton && tdS && tsS) {
+    const crest = (i) => -divS[i] > CONV_DEAD && tdS[i] > TD_MIN && tsS[i] >= TS_MIN;
+    const crestW = (i) => clamp01(0.20 + 0.30 * clamp01(-divS[i] / CREST_FULL) +
+      0.25 * clamp01(tsS[i] / TS_FULL));
+    rotorSeams.push(...walk(skeleton.primary, crest, crestW));
+  }
+  const mean = (lines) => {
+    let s = 0, n = 0;
+    for (const line of lines) for (const p of line) { s += p.strength; n++; }
+    return n ? s / n : 0;
+  };
   return {
     rotorSeams, partingSeams,
     stats: {
-      rotorSeams: rotorSeams.length,
-      partingSeams: partingSeams.length,
-      rotorLenM: totalLengthM(rotorSeams, width, height, mpp),
-      partingLenM: totalLengthM(partingSeams, width, height, mpp),
+      rotorSeams: rotorSeams.length, partingSeams: partingSeams.length,
+      rotorLenM: totalM(rotorSeams), partingLenM: totalM(partingSeams),
+      rotorMeanStrength: mean(rotorSeams), partingMeanStrength: mean(partingSeams),
+      partingHillside: hillsideN, partingDraw: partingSeams.length - hillsideN,
+      partingHillsideLenM: hillsideLenM,
+      partingDrawLenM: totalM(partingSeams) - hillsideLenM,
     },
   };
 }

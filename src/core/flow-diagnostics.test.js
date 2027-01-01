@@ -113,23 +113,30 @@ test('convergence/separation: inward seam converges, outward separates, calm is 
   }
 });
 
-test('rotor fires on warm-meets-cold convergence and on a pure convergence funnel', () => {
+test('rotor fires on warm-meets-cold convergence; the calm funnel reads capped', () => {
   // Converging flow into a seam where warm (+0.8) meets cool (-0.4) drive:
-  // the sign contrast unlocks the convergence term.
+  // the sign contrast unlocks the convergence term — wind-free, still fires.
   const seam = computeFlowDiagnostics(makeField(
     (x) => [x < W / 2 ? 1 : -1, 0, 0, 0],
     (x) => (x < W / 2 ? 0.8 : -0.4),
   ));
   assert.ok(seam.rotor[idx(15, 16)] > 0.2,
     `convergence at the warm/cool seam stalls into a rotor (${seam.rotor[idx(15, 16)]})`);
-  // Same flow, pure warm drive: no sign contrast, but the pure-convergence
-  // funnel still rolls the meeting air into a rotor (the saddle-col case).
+  // Pure warm drive, zero synoptic wind: the funnel now fires thermally —
+  // converging sunlit currents roll, capped at CALM_CAP (0.78) in calm air.
   const warmOnly = computeFlowDiagnostics(makeField(
     (x) => [x < W / 2 ? 1 : -1, 0, 0, 0],
     () => 0.8,
   ));
-  assert.ok(warmOnly.rotor[idx(15, 16)] > 0.3,
-    `pure warm convergence funnels into a rotor (${warmOnly.rotor[idx(15, 16)]})`);
+  assert.ok(warmOnly.rotor[idx(15, 16)] > 0.3 && warmOnly.rotor[idx(15, 16)] <= 0.78,
+    `calm funnel reads capped solid (${warmOnly.rotor[idx(15, 16)]})`);
+  // Same funnel under real synoptic momentum: the cap lifts and it rolls.
+  const windy = computeFlowDiagnostics(makeField(
+    (x) => [x < W / 2 ? 1 : -1, 0, 0.9, 0],
+    () => 0.8,
+  ));
+  assert.ok(windy.rotor[idx(15, 16)] > 0.3,
+    `synoptic funnel rolls (${windy.rotor[idx(15, 16)]})`);
   // Below the funnel gate the same convergence reads no rotor: gentle
   // piling-up never spawns.
   const gentle = computeFlowDiagnostics(makeField(
@@ -137,6 +144,57 @@ test('rotor fires on warm-meets-cold convergence and on a pure convergence funne
     () => 0.8,
   ));
   assert.equal(gentle.rotor[idx(15, 16)], 0, 'sub-gate convergence reads no rotor');
+});
+
+test('sunlit 0 mph warm-vs-shaded collision reads solid rotor', () => {
+  // The 08:30 shadow terminator: warm anabatic (+0.6, north) beside cool
+  // shaded drainage (-0.6, south), zero synoptic wind. A real thermal
+  // collision — capped at CALM_CAP (0.78) in calm air, with headroom for
+  // wind amplification.
+  const calm = computeFlowDiagnostics(makeField(
+    (x) => [0, x < W / 2 ? -0.6 : 0.6, 0, 0],
+    (x) => (x < W / 2 ? 0.6 : -0.6),
+  ));
+  let max = 0;
+  for (let i = 0; i < calm.rotor.length; i++) if (calm.rotor[i] > max) max = calm.rotor[i];
+  assert.ok(max > 0.4 && max < 0.85, `calm clash solid (${max})`);
+});
+
+test('00:00 / 0 mph clear night: drainage never collides — rotor reads zero', () => {
+  // All-negative drives (night drainage spreading off the divide) with zero
+  // synoptic wind: no sunlit heating, so every thermal collision path stays
+  // shut and the rotor map reads exactly zero.
+  const night = computeFlowDiagnostics(makeField(
+    (x) => [x < W / 2 ? -0.7 : 0.7, 0, 0, 0],
+    () => -0.6,
+  ));
+  let max = 0;
+  for (let i = 0; i < night.rotor.length; i++) if (night.rotor[i] > max) max = night.rotor[i];
+  assert.equal(max, 0, `night reads no collisions (max ${max})`);
+});
+
+test('opposing head-on wind strictly amplifies the calm thermal collision', () => {
+  // Same warm-vs-shaded split, but the wind now blows head-on into the
+  // warm upslope: the stall path cancels the thermal stream and the calm
+  // cap lifts — the collision must read strictly stronger than the 0 mph
+  // base (which sits at the CALM_CAP ceiling).
+  const drive = (x) => (x < W / 2 ? 0.6 : -0.6);
+  const base = computeFlowDiagnostics(makeField(
+    (x) => [0, x < W / 2 ? -1.2 : 1.2, 0, 0], drive));
+  const windy = computeFlowDiagnostics(makeField(
+    (x) => [0, x < W / 2 ? -1.2 : 1.2, 0, x < W / 2 ? 1.8 : 0], drive));
+  const maxOf = (d) => { let m = 0; for (const v of d.rotor) if (v > m) m = v; return m; };
+  assert.ok(maxOf(windy) > maxOf(base),
+    `wind amplifies (${maxOf(base).toFixed(3)} -> ${maxOf(windy).toFixed(3)})`);
+});
+
+test('active 5 mph head-on collision still produces a strong rotor', () => {
+  // 2.24 m/s west wind meeting a 1 m/s east upslope thermal head-on: the
+  // stall × clash path stays strong and bounded.
+  const field = computeFlowDiagnostics(makeField(() => [1, 0, -2.24, 0], () => 0.8));
+  assert.ok(field.rotor[idx(16, 16)] > 0.4,
+    `head-on collision stays strong (${field.rotor[idx(16, 16)]})`);
+  assert.ok(field.rotor[idx(16, 16)] <= 1, 'rotor bounded by 1');
 });
 
 test('maps are 0..1 Float32Arrays and stats agree with the maps', () => {

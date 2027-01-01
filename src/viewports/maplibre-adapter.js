@@ -31,7 +31,6 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._ridgesVisible = false; // Ridges HUD pill defaults off
     this._ridgeOpacity = 0.56;  // shared Opacity slider default
     this._seamOpacity = 0.56;   // shared Opacity slider default
-    this._seamsVisible = false; // legacy collision seams muted pending rewrite
     this._flowVisible = true;   // Flow pill defaults on
     this._hillshadeDir = null;  // sun-synced illumination direction (deg)
     this.map = new maplibregl.Map({
@@ -155,14 +154,18 @@ export class MapLibreAdapter extends ViewportAdapter {
     this._flowSource.setVisible(visible);
   }
 
-  // Collision & parting vector seams: magenta rotors, blue partings. Muted
-  // by default (_seamsVisible false) while the seam renderer is rewritten;
-  // data from core/flow-seams.js, opacity shared slider.
+  // Magenta rotor & cyan parting seams; visible whenever Heat/Therm is on.
   setFlowSeams(seams) {
     this._seams = this._seams ?? new FlowSeams({ map: this.map, patch: this.patch });
     this._seams.setSeams(seams);
-    this._seams.setVisible(this._seamsVisible);
+    this._seams.setVisible(this._seamVisible ?? true);
     this._seams.setOpacity(this._seamOpacity);
+  }
+
+  // Seams ride the Heat/Therm pill pair, not Flow: toggling Flow only moves
+  // the tadpole ribbons.
+  setSeamsVisible(visible) {
+    this._seamVisible = visible; this._seams?.setVisible(visible);
   }
 
   setFlowSeamOpacity(opacity) {
@@ -205,6 +208,8 @@ export class MapLibreAdapter extends ViewportAdapter {
   setAloftVisible(visible) {
     this._aloftVisible = visible;
     if (this._aloft) this._aloft.setVisible(visible);
+    // The rising plumes ride the Aloft pill too: canopy off = columns off.
+    if (this._plume) this._plume.setVisible(visible && this._plumeVisible);
   }
 
   setAloftDensity(density) {
@@ -218,12 +223,12 @@ export class MapLibreAdapter extends ViewportAdapter {
   setThermalField(wind) {
     this._plume = this._plume ?? new ThermalPlumes({ map: this.map, patch: this.patch });
     this._plume.setWind(wind);
-    this._plume.setVisible(this._plumeVisible);
+    this._plume.setVisible(this._plumeVisible && this._aloftVisible);
   }
 
   setThermalVisible(visible) {
     this._plumeVisible = visible;
-    if (this._plume) this._plume.setVisible(visible);
+    if (this._plume) this._plume.setVisible(visible && this._aloftVisible);
   }
 
   setThermalDensity(density) {

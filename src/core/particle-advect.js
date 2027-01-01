@@ -17,8 +17,24 @@
 // that still bend around terrain turns instead of reading as a rigid stick.
 // The trail resets on respawn so a relocated particle never stretches a line
 // across the map, and freshly density-activated particles re-anchor theirs.
+//
+// Front spikes: collide (0..1) spikes on sharp heading turns or strong
+// convergence/clash; part (0..1) spikes on strong separation in living air
+// (sunlit heating or active wind, so calm night stays pure blue). Both decay
+// exponentially (tau 1.4 s) in steady flow, so a tadpole tints bright pink /
+// bright cyan at the front and fades back to its thermal colour after
+// stabilizing. Reset to 0 on respawn.
 
 export const TRAIL = 3; // ring-buffer depth — tight 3-point curved tails
+
+// Front-spike constants: speed gate, turn sharpness ramp, convergence and
+// separation spike ramps, and the exponential decay time constant.
+const SPIKE_SPEED = 0.25;   // m/s: below this the air is calm — no spikes
+const TURN_LO = 0.15;       // rad: heading change per step where turns open
+const TURN_HI = 0.60;       // rad: heading change where a turn fully spikes
+const CONV_SPIKE = 0.55;    // convergence/clash (0..1) where collide spikes
+const SEP_SPIKE = 0.50;     // separation (0..1) where part spikes
+const SPIKE_DECAY = 1.4;    // s: e-folding decay time in steady flow
 
 function nextRandom(pool) {
   // LCG identical in spirit to synthElevation: deterministic per seed.
@@ -44,6 +60,9 @@ function respawn(pool, i) {
   pool.prevY[i] = y;
   pool.age[i] = 0;
   pool.maxAge[i] = 5 + nextRandom(pool) * 7; // 5–12 s lifetime
+  pool.collide[i] = 0;
+  pool.part[i] = 0;
+  pool.heading[i] = Number.NaN; // no turn reference until the next fast step
   // Reset the trail to just the respawn point — no streak across the map.
   pool.trailCount[i] = 1;
   const slot = i * TRAIL + pool._head;
@@ -63,6 +82,9 @@ export function createParticlePool(count, seed = 1) {
     maxAge: new Float32Array(count),
     thermal: new Float32Array(count),
     speed: new Float32Array(count),
+    collide: new Float32Array(count),
+    part: new Float32Array(count),
+    heading: new Float32Array(count),
     trailX: new Float32Array(count * TRAIL),
     trailY: new Float32Array(count * TRAIL),
     trailCount: new Uint8Array(count),
@@ -129,7 +151,8 @@ const GOLDEN_ANGLE = 2.39996323; // rad: deterministic per-particle phase spread
 // a slider drag never stretches a stale streak across the map.
 export function stepParticles(pool, field, dtSec, opts = {}) {
   const { speedScale = 2, stallSpeed = 0.05, maxAgeSec = 8, trailEvery = 6 } = opts;
-  const { width, height, metersPerPixel: mpp, vx, vy, thermalDrive, turbulence } = field;
+  const { width, height, metersPerPixel: mpp, vx, vy, thermalDrive, turbulence,
+    convergence, clash, separation } = field;
   const invX = 1 / ((width - 1) * mpp);   // (m/s)·s -> normalized x
   const invY = 1 / ((height - 1) * mpp);  // (m/s)·s -> normalized y
   const wobbleMax = opts.wobbleMax ?? 0.30;
@@ -181,6 +204,40 @@ export function stepParticles(pool, field, dtSec, opts = {}) {
     pool.age[i] += dtSec;
     pool.speed[i] = Math.hypot(fvx, fvy);
     pool.thermal[i] = sampleBilinear(thermalDrive, width, height, px, py);
+
+    // Front spikes: decay first, then spike. collide rises on sharp heading
+    // turns or strong convergence/clash; part rises on strong separation in
+    // living air (sunlit heating or active wind) — calm night stays pure
+    // blue. Steady flow leaves both decaying exponentially back to 0.
+    const decay = Math.exp(-dtSec / SPIKE_DECAY);
+    pool.collide[i] *= decay;
+    pool.part[i] *= decay;
+    if (pool.speed[i] > SPIKE_SPEED) {
+      const h = Math.atan2(fvy, fvx);
+      const prevH = pool.heading[i];
+      if (prevH === prevH) { // finite: a turn reference exists
+        let dh = Math.abs(h - prevH);
+        if (dh > Math.PI) dh = 2 * Math.PI - dh;
+        const turn = (dh - TURN_LO) / (TURN_HI - TURN_LO);
+        if (turn > 0) {
+          const t = turn > 1 ? 1 : turn;
+          if (t > pool.collide[i]) pool.collide[i] = t;
+        }
+      }
+      pool.heading[i] = h;
+      if (convergence || clash) {
+        const cv = convergence ? sampleBilinear(convergence, width, height, px, py) : 0;
+        const cl = clash ? sampleBilinear(clash, width, height, px, py) : 0;
+        const t = Math.max(cv, cl) / CONV_SPIKE;
+        if (t > pool.collide[i]) pool.collide[i] = t > 1 ? 1 : t;
+      }
+      if (separation && (pool.thermal[i] > 0 || pool.speed[i] > SPIKE_SPEED)) {
+        const t = sampleBilinear(separation, width, height, px, py) / SEP_SPIKE;
+        if (t > pool.part[i]) pool.part[i] = t > 1 ? 1 : t;
+      }
+    } else {
+      pool.heading[i] = Number.NaN; // slow air: no turn reference carried
+    }
 
     if (
       pool.x[i] < 0 || pool.x[i] > 1 || pool.y[i] < 0 || pool.y[i] > 1 ||

@@ -242,3 +242,28 @@ test('wobble: deterministic per seed and field time', () => {
   assert.deepEqual(a.x, b.x);
   assert.deepEqual(a.y, b.y);
 });
+
+function spikeRun(vx, extra, steps, seed = 3, drive = 0, scale = 2) {
+  const f = makeField(64, 64, 10, vx, 0, drive); for (const k of ['convergence', 'clash', 'separation']) if (extra[k]) f[k] = new Float32Array(4096).fill(extra[k]);
+  const pool = createParticlePool(1, seed); pool.x[0] = pool.y[0] = 0.5; pool.maxAge[0] = 1e3;
+  for (let s = 0; s < steps; s++) stepParticles(pool, f, 0.05, { speedScale: scale, maxAgeSec: 1e3 });
+  return pool;
+}
+
+test('collide spikes on convergence and sharp turns, decays in steady flow', () => {
+  const a = spikeRun(2, { convergence: 1, clash: 0.8 }, 1);
+  assert.ok(a.collide[0] > 0.9, `convergence: ${a.collide[0]}`);
+  for (let s = 0; s < 160; s++) stepParticles(a, makeField(64, 64, 10, 1), 0.05, { speedScale: 1, maxAgeSec: 1e3 });
+  assert.ok(a.collide[0] < 0.02, `decay: ${a.collide[0]}`);
+  const turn = makeField(64, 64, 10, 0); for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) { const i = y * 64 + x; turn.vx[i] = x < 32 ? 3 : 0; turn.vy[i] = x < 32 ? 0 : 3; turn.speed[i] = 3; }
+  const b = createParticlePool(1, 5); b.x[0] = 0.47; b.y[0] = 0.5; b.maxAge[0] = 1e3; let max = 0;
+  for (let s = 0; s < 90; s++) { stepParticles(b, turn, 0.05, { speedScale: 2, maxAgeSec: 1e3 }); max = Math.max(max, b.collide[0]); }
+  assert.ok(max > 0.5, `turn: ${max}`);
+});
+
+test('part spikes on sunlit separation, decays; calm night stays 0', () => {
+  const p = spikeRun(2, { separation: 1 }, 1, 3, 0.5); assert.ok(p.part[0] > 0.9, `separation: ${p.part[0]}`);
+  for (let s = 0; s < 160; s++) stepParticles(p, makeField(64, 64, 10, 2), 0.05, { speedScale: 1, maxAgeSec: 1e3 });
+  assert.ok(p.part[0] < 0.02, `decay: ${p.part[0]}`);
+  assert.equal(spikeRun(0.1, { separation: 1 }, 20).part[0], 0, 'calm night stays pure blue');
+});

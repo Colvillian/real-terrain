@@ -21,7 +21,7 @@ import {
   createParticlePool, stepParticles, readTrail, speedAlpha, SPEED_FLOOR, TRAIL,
   sampleBilinear,
 } from '../core/particle-advect.js';
-import { ribbonRgb, brighten, turbTint, rgba } from './flow-ribbons.js';
+import { ribbonRgb, brighten, turbTint, frontTint, rgba, PINK, BRIGHT_CYAN } from './flow-ribbons.js';
 
 const PARTICLES = 550;        // baseline active count at 1.0× density
 const POOL_CAP = PARTICLES * 2; // pool allocated once at the 2.0× ceiling
@@ -192,7 +192,13 @@ export class FlowCanvas {
           pool.x[i] * (this.field.width - 1), pool.y[i] * (this.field.height - 1))
       : 0;
     rgb = turbTint(rgb, turb);
-    const headA = HEAD_A * a * la;
+    // Front spikes: flare = max(collide, part) drives the high-DPI pop — tint,
+    // self-colored glow pass, width/alpha boost, dark-casing fade above 0.2.
+    const collide = pool.collide[i], part = pool.part[i];
+    const flare = Math.max(collide, part);
+    rgb = frontTint(rgb, collide, part);
+    const headA = Math.min(1, HEAD_A * a * la * (1 + 0.6 * flare));
+    const dim = flare > 0.2 ? Math.max(0, 1 - (flare - 0.2) / 0.6) : 1;
     if (count === 1) {
       // Freshly respawned: just the round head dot, no streak.
       ctx.fillStyle = rgba(HALO_RGB, 0.5 * la);
@@ -205,9 +211,18 @@ export class FlowCanvas {
       ctx.fill();
       return;
     }
-    // Faint dark casing along the whole ribbon for bright-basemap legibility.
-    ctx.strokeStyle = rgba(HALO_RGB, 0.32 * la);
-    ctx.lineWidth = HALO_W;
+    // Soft self-colored glow underneath flaring tadpoles: clusters read like
+    // colored smoke plumes on high-DPI screens.
+    if (flare > 0.2) {
+      ctx.strokeStyle = rgba(collide >= part ? PINK : BRIGHT_CYAN, 0.12 * flare * a * la);
+      ctx.lineWidth = HEAD_W * (1 + 0.8 * flare) * 3;
+      ctx.beginPath(); ctx.moveTo(xs[0], ys[0]);
+      for (let k = 1; k < count; k++) ctx.lineTo(xs[k], ys[k]); ctx.stroke();
+    }
+    // Faint dark casing along the whole ribbon for bright-basemap legibility —
+    // suppressed as flare rises so the neon color carries the tadpole.
+    ctx.strokeStyle = rgba(HALO_RGB, 0.32 * la * dim);
+    ctx.lineWidth = HALO_W * (1 + 0.8 * flare);
     ctx.beginPath();
     ctx.moveTo(xs[0], ys[0]);
     for (let k = 1; k < count; k++) ctx.lineTo(xs[k], ys[k]);
@@ -217,7 +232,7 @@ export class FlowCanvas {
       const t = (count - 1 - k) / (count - 1); // 1 at head, 0 at tail
       const e = Math.pow(t, 1.25);             // graceful late widening
       ctx.strokeStyle = rgba(rgb, (TAIL_A + (HEAD_A - TAIL_A) * e) * a * la);
-      ctx.lineWidth = TAIL_W + (HEAD_W - TAIL_W) * e;
+      ctx.lineWidth = (TAIL_W + (HEAD_W - TAIL_W) * e) * (1 + 0.8 * flare);
       ctx.beginPath();
       const ax = k === 0 ? xs[0] : (xs[k] + xs[k - 1]) / 2;
       const ay = k === 0 ? ys[0] : (ys[k] + ys[k - 1]) / 2;
@@ -230,13 +245,13 @@ export class FlowCanvas {
       ctx.stroke();
     }
     // Round bright head dot with a subtle dark casing — the tadpole head.
-    ctx.fillStyle = rgba(HALO_RGB, 0.5 * la);
+    ctx.fillStyle = rgba(HALO_RGB, 0.5 * la * dim);
     ctx.beginPath();
-    ctx.arc(xs[0], ys[0], HEAD_R + 1, 0, 6.2832);
+    ctx.arc(xs[0], ys[0], (HEAD_R + 1) * (1 + 0.5 * flare), 0, 6.2832);
     ctx.fill();
     ctx.fillStyle = rgba(rgb, headA);
     ctx.beginPath();
-    ctx.arc(xs[0], ys[0], HEAD_R, 0, 6.2832);
+    ctx.arc(xs[0], ys[0], HEAD_R * (1 + 0.5 * flare), 0, 6.2832);
     ctx.fill();
   }
 
