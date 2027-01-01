@@ -11,6 +11,7 @@ import { computeWindShadow } from './wind-shadow.js';
 import { computeAscentField } from './ascent-field.js';
 import { buildSwirlPotential, barrierSwirl } from './barrier-swirl.js';
 import { drainageField, blendNightDrainage } from './drainage-field.js';
+import { getRidgeSkeleton } from './ridge-skeleton.js';
 import { thermalDriveAt, TWILIGHT_DEG } from './thermal-drive.js';
 import { patchCenter } from './terrain.js';
 
@@ -87,7 +88,13 @@ export function computeWindField(patch, env = {}) {
 
   const driveArr = new Float32Array(n);
   for (let i = 0; i < n; i++) driveArr[i] = thermalDriveAt(i, sun, shadow, lf, w, bandK);
-  const pool = stepColdPool(elevation, width, height, mpp, driveArr, w.windSpeedMs, dtSec);
+  // Cold-pool supply rides the WeakMap-cached D8 watershed skeleton
+  // (drawMask + drainageArea): deep high-catchment draws hold a fuller pool
+  // than isolated dimples, ridge crests hold nothing. The skeleton solve is
+  // cached per patch, so this adds zero per-frame geometry cost.
+  const skel = getRidgeSkeleton(patch);
+  const pool = stepColdPool(elevation, width, height, mpp, driveArr, w.windSpeedMs, dtSec,
+    { drawMask: skel.drawMask, drainageArea: skel.drainageArea });
 
   // Barrier-swirl potential + cached curved drainage field; pool rides the
   // canyon-axis term.
