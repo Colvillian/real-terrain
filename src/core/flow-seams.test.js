@@ -155,6 +155,7 @@ test('sunlit ridge with head-on thermals traces a crest collision front; night t
   for (const p of line) {
     assert.ok(p.strength > 0.3 && p.strength <= 1, `strength out of band: ${p.strength}`);
   }
+  assert.equal(day.stats.partingDraw, 0, 'empty draws must not report draw partings');
   const night = extractFlowSeams(patch, mk((x) => (x < 32 ? -a : a), -0.5), skeleton);
   assert.equal(night.rotorSeams.length, 0, 'night drainage must not fire magenta');
   assert.equal(night.partingSeams.length, 0, 'night drainage must not fire cyan');
