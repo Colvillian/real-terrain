@@ -1,17 +1,17 @@
-// src/core/flow-seams.js — true physical front contours: the vSlope = 0
-// zero-crossing of the along-slope velocity, split by the sign of the local
-// divergence into magenta collision fronts (air flowing INTO the boundary from
-// both sides, div < 0) and cyan parting lines (air pulling AWAY on both sides,
-// div > 0). Uphill unit vectors come from a ~36 m boxMean'd DEM (ground flatter
-// than 1.5° has no uphill direction and zeroes out), vSlope/div are lightly
-// smoothed so fronts sweep at mountain scale instead of pixel jitter, and a
-// smoothed local-speed deadband keeps dead-calm flat ground from firing.
-// Vertex strength scales monotonically with real convergence/divergence plus
-// colliding/separating momentum — the smoothed synoptic wind magnitude, the
-// momentum actually driving the clash: 0 mph sunlit fronts sit ~0.30–0.65 and
-// wind lifts them cleanly toward 0.85–1.00. Night (vSlope <= 0 everywhere)
-// traces strictly nothing. Pure math: no DOM, no MapLibre, no window.
-// Node-testable.
+// src/core/flow-seams.js — true physical front contours, two honest sources.
+// (1) vSlope = 0 zero-crossings of the along-slope velocity, split by the sign
+// of local divergence into magenta collision fronts (div < 0) and cyan parting
+// lines (div > 0) — wind-driven leeward fronts and shadow-edge splits. (2) On
+// the ridge skeleton: sunlit head-on crest collisions, where warm thermals
+// climb UP both flanks (vSlope > 0 either side, never crossing zero) while
+// div < 0 piles air onto the crest, plus sunlit canyon-bottom partings where
+// div > 0 pulls air apart down the draw. Uphill unit vectors come from a
+// ~36 m boxMean'd DEM (ground flatter than 1.5° zeroes out); vSlope/div/
+// thermal fields are lightly smoothed so fronts sweep at mountain scale.
+// Strength scales monotonically with the real convergence/divergence and the
+// colliding thermal or synoptic momentum — never re-normalized downstream.
+// Night (thermalDrive <= 0 everywhere) traces strictly nothing. Pure math:
+// no DOM, no MapLibre, no window. Node-testable.
 
 import { boxMean } from './grid-filters.js';
 import { traceZeroContours } from './iso-contour.js';
@@ -21,11 +21,16 @@ const VSLOPE_M = 28;      // vSlope smoothing (metres)
 const DIV_M = 25;         // divergence smoothing (metres)
 const ENERGY_M = 30;      // local-speed energy smoothing (metres)
 const MOM_M = 30;         // synoptic-momentum smoothing (metres)
+const THERM_M = 30;       // thermal-drive / thermal-speed smoothing (metres)
 const FLAT = 0.0262;      // tan(1.5°): flatter ground has no uphill direction
 const CONV_DEAD = 0.004;  // s^-1: convergence deadband
 const DIV_DEAD = 0.004;   // s^-1: divergence deadband
 const ENERGY_DEAD = 0.3;  // m/s: local mean speed deadband
-const CONV_FULL = 0.04;   // s^-1 where the physics term saturates
+const TD_MIN = 0.05;      // sunlit-heating gate on smoothed thermal drive
+const TS_MIN = 0.25;      // m/s: local opposing-thermal speed floor
+const TS_FULL = 1.8;      // m/s where the thermal-speed term saturates
+const CREST_FULL = 0.035; // s^-1 where the crest-convergence term saturates
+const CONV_FULL = 0.04;   // s^-1 where the convergence term saturates
 const MOM_FULL = 2.5;     // m/s where the momentum term saturates
 const MIN_M = 150;        // prune stubs shorter than this
 
@@ -38,9 +43,9 @@ const px = (metres, mpp) => Math.max(1, Math.round(metres / mpp));
 const strength = (phys, mom) =>
   clamp01(0.22 + 0.45 * clamp01(phys / CONV_FULL) + 0.40 * clamp01(mom / MOM_FULL));
 
-export function extractFlowSeams(patch, field) {
+export function extractFlowSeams(patch, field, skeleton) {
   const { width: W, height: H, metersPerPixel: mpp, elevation } = patch;
-  const { vx, vy, speed, synVx, synVy } = field;
+  const { vx, vy, speed, synVx, synVy, thermalDrive, thermVx, thermVy } = field;
   const es = boxMean(elevation, W, H, px(UP_M, mpp));
   const ux = new Float32Array(W * H), uy = new Float32Array(W * H);
   for (let y = 0; y < H; y++) {
@@ -72,6 +77,16 @@ export function extractFlowSeams(patch, field) {
     for (let i = 0; i < W * H; i++) mom[i] = Math.hypot(synVx[i], synVy[i]);
   }
   const momS = boxMean(mom, W, H, px(MOM_M, mpp));
+  // Sunlit-neighborhood fields for the skeleton walk: smoothed thermal drive
+  // (the heating gate) and smoothed thermal-component speed (the opposing
+  // momentum the head-on collision actually carries).
+  const tdS = thermalDrive ? boxMean(thermalDrive, W, H, px(THERM_M, mpp)) : null;
+  let tsS = null;
+  if (tdS && thermVx) {
+    const ts = new Float32Array(W * H);
+    for (let i = 0; i < W * H; i++) ts[i] = Math.hypot(thermVx[i], thermVy[i]);
+    tsS = boxMean(ts, W, H, px(THERM_M, mpp));
+  }
   const at = (x, y) =>
     Math.min(H - 1, Math.max(0, Math.round(y))) * W +
     Math.min(W - 1, Math.max(0, Math.round(x)));
@@ -91,6 +106,45 @@ export function extractFlowSeams(patch, field) {
     { classify: rotor, minLengthM: MIN_M }));
   const partingSeams = toLines(traceZeroContours(vsS, W, H, mpp,
     { classify: parting, minLengthM: MIN_M }));
+  // Skeleton walk: contiguous runs of crest vertices where the real field
+  // confirms a head-on collision (convergence, sunlit heating, opposing
+  // thermal speed) — and draw vertices where divergence pulls air apart.
+  // Strong uniform wind flattens crest convergence to zero, so the walk hands
+  // off cleanly to the downwind vSlope = 0 contour.
+  const idx = (u, v) => at(u * W - 0.5, v * H - 0.5);
+  const walk = (lines, ok, wOf) => {
+    const out = [];
+    for (const line of lines ?? []) {
+      let run = [];
+      const flush = () => {
+        let m = 0;
+        for (let k = 1; k < run.length; k++) {
+          m += Math.hypot((run[k].u - run[k - 1].u) * W,
+            (run[k].v - run[k - 1].v) * H) * mpp;
+        }
+        if (run.length >= 2 && m >= MIN_M) out.push(run);
+        run = [];
+      };
+      for (const p of line) {
+        const i = idx(p.u, p.v);
+        const w = ok(i) ? wOf(i) : null;
+        if (w == null) flush(); else run.push({ u: p.u, v: p.v, strength: w });
+      }
+      flush();
+    }
+    return out;
+  };
+  if (skeleton && tdS && tsS) {
+    const crest = (i) => -divS[i] > CONV_DEAD && tdS[i] > TD_MIN && tsS[i] >= TS_MIN;
+    const crestW = (i) => clamp01(0.20 + 0.30 * clamp01(-divS[i] / CREST_FULL) +
+      0.25 * clamp01(tsS[i] / TS_FULL));
+    const draw = (i) => divS[i] > DIV_DEAD && tdS[i] > TD_MIN;
+    const drawW = (i) => clamp01(0.22 + 0.45 * clamp01(divS[i] / CONV_FULL));
+    for (const tier of [skeleton.primary, skeleton.secondary, skeleton.tertiary]) {
+      rotorSeams.push(...walk(tier, crest, crestW));
+    }
+    partingSeams.push(...walk(skeleton.draws, draw, drawW));
+  }
   const totalM = (lines) => {
     let t = 0;
     for (const line of lines) {

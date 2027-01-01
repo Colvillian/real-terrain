@@ -28,17 +28,17 @@ const LIFT = 2.5; // m AGL above the rock: grounded, never z-fighting or floatin
 // Magnitude stops: raw vertex strength (0..1) → [coreAlpha, coreWidth,
 // glowAlpha, glowWidth], piecewise-linear between stops. Calibrated to the
 // physical-front strength scale (0.15 → 1.00): 0 mph sunlit collision fronts
-// (~0.30–0.65) already render bold continuous 3.6–4.6 px / 0.78–0.90 α
-// magenta over light Topo without wind; wind-amplified heads (0.85–1.00) go
-// broader and vivid. Every value scales by the HUD Opacity slider and tapers
-// to zero over the first/last ~20% of each polyline, so short segments never
-// puff into round dots.
+// (~0.35–0.60) render bold continuous 3.0–3.8 px / 0.78–0.88 α magenta over
+// light Topo without wind; wind-amplified heads (0.85–1.00) stay sharp and
+// sleek — the 1.0 core width caps at 4.2 px instead of growing chunky. Every
+// value scales by the HUD Opacity slider and tapers to zero over the
+// first/last ~20% of each polyline, so short segments never puff into dots.
 const ROTOR_STOPS = [
-  [0.15, 0.55, 2.6, 0.14, 5.0],
-  [0.35, 0.78, 3.6, 0.22, 6.5],
-  [0.60, 0.90, 4.6, 0.26, 9.0],
-  [0.85, 0.95, 5.2, 0.28, 11.5],
-  [1.00, 0.97, 5.8, 0.32, 14.0],
+  [0.15, 0.62, 2.5, 0.14, 4.5],
+  [0.35, 0.78, 3.0, 0.20, 6.0],
+  [0.60, 0.88, 3.8, 0.24, 7.5],
+  [0.85, 0.93, 4.1, 0.26, 9.0],
+  [1.00, 0.96, 4.2, 0.28, 10.0],
 ];
 // Parting stops start at 0.15 (α 0.45 / 2.0 px) so the cyan split lines —
 // whose vertices average ~0.30–0.60 — are clearly visible over Topo.

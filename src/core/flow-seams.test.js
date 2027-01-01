@@ -105,3 +105,57 @@ test('every vertex stays in [0,1] with zero NaNs', () => {
     }
   }
 });
+
+test('sunlit ridge with head-on thermals traces a crest collision front; night traces nothing', () => {
+  // Tent ridge along x = 32. Sunlit and calm: thermals climb UP both flanks
+  // (vx points at the crest either side), so vSlope > 0 everywhere and never
+  // crosses zero — only the skeleton walk can find the front, confirmed by
+  // div < 0 piling air onto the crest. At night drainage flows AWAY from the
+  // crest with negative drive, so both gates die and nothing traces.
+  const elev = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) elev[y * W + x] = 400 + 50 * Math.max(0, 1 - Math.abs(x - 32) / 24);
+  }
+  const patch = makeTerrainPatch({
+    bounds: BOUNDS, width: W, height: H, metersPerPixel: MPP, elevation: elev,
+  });
+  const a = 1.2;
+  const mk = (vxOf, drive) => {
+    const vx = new Float32Array(W * H), vy = new Float32Array(W * H);
+    const speed = new Float32Array(W * H), thermVx = new Float32Array(W * H);
+    const td = new Float32Array(W * H).fill(drive);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        vx[i] = vxOf(x); thermVx[i] = vx[i]; speed[i] = Math.abs(vx[i]);
+      }
+    }
+    return {
+      vx, vy, speed, thermVx, thermVy: vy, thermalDrive: td,
+      synVx: new Float32Array(W * H), synVy: new Float32Array(W * H),
+    };
+  };
+  const crest = [];
+  for (let k = 0; k < 80; k++) {
+    crest.push({ u: 32.5 / W, v: 0.05 + 0.9 * (k / 79), strength: 1 });
+  }
+  const skeleton = { primary: [crest], secondary: [], tertiary: [], draws: [] };
+  const day = extractFlowSeams(patch, mk((x) => (x < 32 ? a : -a), 0.5), skeleton);
+  assert.ok(day.rotorSeams.length >= 1, 'no crest collision front traced');
+  assert.equal(day.partingSeams.length, 0, 'crest convergence must not fire cyan');
+  const line = day.rotorSeams[0];
+  assert.ok(line.length >= 35, `front too short: ${line.length} vertices`);
+  for (let k = 1; k < line.length; k++) {
+    const step = Math.hypot((line[k].u - line[k - 1].u) * W,
+      (line[k].v - line[k - 1].v) * H);
+    assert.ok(step <= 2, `gap at vertex ${k}: ${step.toFixed(2)} px`);
+  }
+  const meanU = line.reduce((s, p) => s + p.u, 0) / line.length;
+  assert.ok(Math.abs(meanU * W - 32.5) <= 1.5, `front off the crest: ${meanU * W}`);
+  for (const p of line) {
+    assert.ok(p.strength > 0.3 && p.strength <= 1, `strength out of band: ${p.strength}`);
+  }
+  const night = extractFlowSeams(patch, mk((x) => (x < 32 ? -a : a), -0.5), skeleton);
+  assert.equal(night.rotorSeams.length, 0, 'night drainage must not fire magenta');
+  assert.equal(night.partingSeams.length, 0, 'night drainage must not fire cyan');
+});

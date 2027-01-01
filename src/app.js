@@ -130,9 +130,10 @@ function render() {
 
   viewport.setFlowField(field, patch.bounds);
   // Vector seams ride the same solve: true physical front contours — magenta
-  // collision fronts (vSlope = 0, div < 0) and cyan parting lines (div > 0),
-  // drawn whenever Heat/Therm is on.
-  viewport.setFlowSeams(extractFlowSeams(patch, field));
+  // collision fronts and cyan parting lines (vSlope = 0 crossings plus the
+  // skeleton-walked sunlit crest/draw fronts), drawn whenever Heat/Therm is on.
+  // The skeleton is the WeakMap-cached solve the renderer already shares.
+  viewport.setFlowSeams(extractFlowSeams(patch, field, getRidgeSkeleton(patch)));
   // Thermal plumes ride the same coupled wind solve the ground flow uses.
   viewport.setThermalField(field);
   // Aloft canopy: terrain layer is WeakMap-cached per patch, so a weather
