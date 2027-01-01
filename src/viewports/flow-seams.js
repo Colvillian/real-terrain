@@ -26,29 +26,27 @@ const PALETTES = {
 const LIFT = 2.5; // m AGL above the rock: grounded, never z-fighting or floating
 
 // Magnitude stops: raw vertex strength (0..1) → [coreAlpha, coreWidth,
-// glowAlpha, glowWidth], piecewise-linear between stops. The rotor stops are
-// lifted so a 45 m-smoothed 0 mph front (mean vertex strength ~0.25–0.55)
-// renders the same bold continuous 3.5–5.0 px / 0.75–0.92 α magenta ribbon
-// the wind-amplified 43 mph fronts used to own; heads (~0.70–1.00) stay
+// glowAlpha, glowWidth], piecewise-linear between stops. Calibrated to the
+// physical-front strength scale (0.15 → 1.00): 0 mph sunlit collision fronts
+// (~0.30–0.65) already render bold continuous 3.6–4.6 px / 0.78–0.90 α
+// magenta over light Topo without wind; wind-amplified heads (0.85–1.00) go
 // broader and vivid. Every value scales by the HUD Opacity slider and tapers
 // to zero over the first/last ~20% of each polyline, so short segments never
 // puff into round dots.
 const ROTOR_STOPS = [
-  [0.00, 0.30, 2.0, 0.10, 4.0],
-  [0.25, 0.75, 3.5, 0.22, 6.0],
-  [0.55, 0.92, 5.0, 0.26, 8.5],
-  [0.80, 0.95, 5.4, 0.28, 11.0],
+  [0.15, 0.55, 2.6, 0.14, 5.0],
+  [0.35, 0.78, 3.6, 0.22, 6.5],
+  [0.60, 0.90, 4.6, 0.26, 9.0],
+  [0.85, 0.95, 5.2, 0.28, 11.5],
   [1.00, 0.97, 5.8, 0.32, 14.0],
 ];
-// Parting stops start at 0.08 (α 0.50 / 2.2 px) so the diffuse cyan split
-// lines — whose vertices average ~0.10–0.30 after 45 m smoothing — are
-// clearly visible over Topo instead of vanishing under an old 0.20 floor.
+// Parting stops start at 0.15 (α 0.45 / 2.0 px) so the cyan split lines —
+// whose vertices average ~0.30–0.60 — are clearly visible over Topo.
 const PARTING_STOPS = [
-  [0.00, 0.30, 1.6, 0.08, 3.0],
-  [0.08, 0.50, 2.2, 0.14, 4.5],
-  [0.20, 0.76, 3.4, 0.18, 6.5],
-  [0.45, 0.92, 4.4, 0.22, 8.5],
-  [1.00, 0.96, 4.9, 0.26, 10.5],
+  [0.15, 0.45, 2.0, 0.10, 4.0],
+  [0.30, 0.68, 3.0, 0.15, 6.0],
+  [0.55, 0.85, 4.0, 0.20, 8.0],
+  [1.00, 0.95, 4.8, 0.25, 10.0],
 ];
 
 // Piecewise-linear stop interpolation at strength s → [alpha, width,
@@ -57,7 +55,7 @@ function stopsAt(stops, s) {
   let k = 1;
   while (k < stops.length - 1 && stops[k][0] < s) k++;
   const a = stops[k - 1], b = stops[k];
-  const t = b[0] > a[0] ? (s - a[0]) / (b[0] - a[0]) : 0;
+  const t = b[0] > a[0] ? Math.min(1, Math.max(0, (s - a[0]) / (b[0] - a[0]))) : 0;
   return [
     a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t,
     a[3] + (b[3] - a[3]) * t, a[4] + (b[4] - a[4]) * t,

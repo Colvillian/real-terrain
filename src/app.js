@@ -129,9 +129,10 @@ function render() {
   const ms = performance.now() - t0;
 
   viewport.setFlowField(field, patch.bounds);
-  // Vector seams ride the same solve: magenta collision seams and cyan
-  // parting seams, pure rotor hysteresis, drawn whenever Heat/Therm is on.
-  viewport.setFlowSeams(extractFlowSeams(patch, diag));
+  // Vector seams ride the same solve: true physical front contours — magenta
+  // collision fronts (vSlope = 0, div < 0) and cyan parting lines (div > 0),
+  // drawn whenever Heat/Therm is on.
+  viewport.setFlowSeams(extractFlowSeams(patch, field));
   // Thermal plumes ride the same coupled wind solve the ground flow uses.
   viewport.setThermalField(field);
   // Aloft canopy: terrain layer is WeakMap-cached per patch, so a weather
