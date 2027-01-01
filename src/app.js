@@ -103,6 +103,11 @@ function render() {
   const field = flowField(date, { sun, shadow, weather });
   const diag = computeFlowDiagnostics(field);
   field.turbulence = diag.turbulence; // wobble map read by the particle loop
+  // Front-spike maps read by the particle loop: collide on convergence/clash,
+  // part on separation (sunlit or windy air only).
+  field.convergence = diag.convergence;
+  field.clash = diag.clash;
+  field.separation = diag.separation;
 
   // Ground wash: Shadows and Heat are mutually exclusive — exactly one raster
   // layer lives at a time, swapped within the same frame (no blank flicker).
@@ -186,14 +191,18 @@ wireWeather(hud, weather, { patch, getDate: buildDate, schedule });
 
 // Ground-wash pills, shared opacity slider, and Heat micro-legend live in
 // src/hud/wash.js. Shadows/Heat are mutually exclusive; Flow is independent.
+// Seams hidden for now: the front-spike tadpole tints carry the collision/
+// parting story. Flip to true to bring the vector seams back.
+const SEAMS_ON = false;
+
 wireWashControls(hud, layers, {
-  onWash: () => { viewport.setSeamsVisible(layers.therm || layers.heat); render(); },
+  onWash: () => { viewport.setSeamsVisible(SEAMS_ON && (layers.therm || layers.heat)); render(); },
   onFlow: (on) => viewport.setFlowVisible(on),
   onAloft: (on) => viewport.setAloftVisible(on),
   onEnv: (on) => viewport.setEnvDebugVisible(on),
   onTherm: (on) => {
     viewport.setThermalVisible(on);
-    viewport.setSeamsVisible(on || layers.heat);
+    viewport.setSeamsVisible(SEAMS_ON && (on || layers.heat));
   },
   onZones: render,
   onRidges: (on) => viewport.setRidgesVisible(on),
@@ -222,7 +231,7 @@ wireDensity(hud, {
 viewport.setAloftVisible(layers.aloft);
 viewport.setEnvDebugVisible(layers.env);
 viewport.setThermalVisible(layers.therm);
-viewport.setSeamsVisible(layers.therm || layers.heat);
+viewport.setSeamsVisible(SEAMS_ON && (layers.therm || layers.heat));
 
 // Compact panel collapse: everything but the header row hides.
 hud.collapse.addEventListener('click', () => {

@@ -3,7 +3,7 @@
 // vertex projected through the live camera at exact ground elevation + ~2.5 m
 // AGL so the lines hug the rock without z-fighting or floating.
 // Magnitude-driven ribbons: raw vertex strength maps smoothly to both alpha
-// and stroke width (slim translucent subtle clashes through broad bold vivid
+// and stroke width (slim translucent subtle clashes through sharp vivid
 // wind-amplified fronts), scaled by the HUD Opacity slider and tapered to
 // zero over the first/last ~20% of each polyline so ends fade out and short
 // segments never puff into round dots. Soft outer glow + crisp bright core,
@@ -26,27 +26,26 @@ const PALETTES = {
 const LIFT = 2.5; // m AGL above the rock: grounded, never z-fighting or floating
 
 // Magnitude stops: raw vertex strength (0..1) → [coreAlpha, coreWidth,
-// glowAlpha, glowWidth], piecewise-linear between stops. Calibrated to the
-// physical-front strength scale (0.15 → 1.00): 0 mph sunlit collision fronts
-// (~0.35–0.60) render bold continuous 3.0–3.8 px / 0.78–0.88 α magenta over
-// light Topo without wind; wind-amplified heads (0.85–1.00) stay sharp and
-// sleek — the 1.0 core width caps at 4.2 px instead of growing chunky. Every
+// glowAlpha, glowWidth], piecewise-linear between stops. Slim calibration:
+// core widths 1.6–3.0 px with the 1.0 core capped at 3.2 px, and a tight
+// subtle halo (~1 px wider, low alpha) so Topo contours stay crisp. Every
 // value scales by the HUD Opacity slider and tapers to zero over the
 // first/last ~20% of each polyline, so short segments never puff into dots.
 const ROTOR_STOPS = [
-  [0.15, 0.62, 2.5, 0.14, 4.5],
-  [0.35, 0.78, 3.0, 0.20, 6.0],
-  [0.60, 0.88, 3.8, 0.24, 7.5],
-  [0.85, 0.93, 4.1, 0.26, 9.0],
-  [1.00, 0.96, 4.2, 0.28, 10.0],
+  [0.15, 0.62, 1.6, 0.10, 2.4],
+  [0.35, 0.78, 2.1, 0.13, 3.0],
+  [0.60, 0.88, 2.6, 0.16, 3.6],
+  [0.85, 0.93, 3.0, 0.18, 4.0],
+  [1.00, 0.96, 3.2, 0.20, 4.4],
 ];
-// Parting stops start at 0.15 (α 0.45 / 2.0 px) so the cyan split lines —
-// whose vertices average ~0.30–0.60 — are clearly visible over Topo.
+// Parting stops start at 0.15 (α 0.45 / 1.6 px) so the cyan split lines —
+// whose vertices average ~0.30–0.60 — stay visible over Topo without
+// drowning the creek lines: same slim 1.6–3.0 px band, cap 3.2 px at 1.0.
 const PARTING_STOPS = [
-  [0.15, 0.45, 2.0, 0.10, 4.0],
-  [0.30, 0.68, 3.0, 0.15, 6.0],
-  [0.55, 0.85, 4.0, 0.20, 8.0],
-  [1.00, 0.95, 4.8, 0.25, 10.0],
+  [0.15, 0.45, 1.6, 0.08, 2.4],
+  [0.30, 0.68, 2.1, 0.11, 3.0],
+  [0.55, 0.85, 2.6, 0.14, 3.6],
+  [1.00, 0.95, 3.2, 0.16, 4.2],
 ];
 
 // Piecewise-linear stop interpolation at strength s → [alpha, width,

@@ -2,12 +2,10 @@
 // (1) vSlope = 0 zero-crossings of the along-slope velocity, split by the sign
 // of local divergence into magenta collision fronts (div < 0) and cyan parting
 // lines (div > 0) — wind-driven leeward fronts and shadow-edge splits. (2) On
-// the ridge skeleton: sunlit head-on crest collisions on the primary +
-// secondary spines, where warm thermals climb UP both flanks (vSlope > 0
-// either side, never crossing zero) while div < 0 piles air onto the crest,
-// plus canyon-bottom partings in major draws that are genuinely sunlit and
-// diverging (tertiary micro-spurs and shaded cold pools stay dark). Uphill
-// unit vectors come from a
+// the ridge skeleton: sunlit head-on crest collisions on the primary spine,
+// where warm thermals climb UP both flanks (vSlope > 0 either side, never
+// crossing zero) while div < 0 piles air onto the crest. Uphill unit vectors
+// come from a
 // ~36 m boxMean'd DEM (ground flatter than 1.5° zeroes out); vSlope/div/
 // thermal fields are lightly smoothed so fronts sweep at mountain scale.
 // Strength scales monotonically with the real convergence/divergence and the
@@ -37,9 +35,6 @@ const CONV_FULL = 0.04;   // s^-1 where the convergence term saturates
 const MOM_FULL = 2.5;     // m/s where the momentum term saturates
 const MIN_M = 150;        // prune stubs shorter than this
 const PART_MIN_M = 110;   // m: hillside parting contour minimum length
-const DIV_DRAW = 0.012;   // s^-1: divergence gate for sunlit draw partings
-const TD_DRAW = 0.14;     // smoothed thermal drive gate for draw partings
-const DRAW_MIN_M = 220;   // m: prune minor draw twigs shorter than this
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const px = (metres, mpp) => Math.max(1, Math.round(metres / mpp));
@@ -116,11 +111,10 @@ export function extractFlowSeams(patch, field, skeleton) {
     { classify: parting, minLengthM: PART_MIN_M }));
   // Skeleton walk: contiguous runs of crest vertices where the real field
   // confirms a head-on collision (convergence, sunlit heating, opposing
-  // thermal speed) — and draw vertices where divergence pulls air apart.
-  // Strong uniform wind flattens crest convergence to zero, so the walk hands
-  // off cleanly to the downwind vSlope = 0 contour.
+  // thermal speed). Strong uniform wind flattens crest convergence to zero,
+  // so the walk hands off cleanly to the downwind vSlope = 0 contour.
   const idx = (u, v) => at(u * W - 0.5, v * H - 0.5);
-  const walk = (lines, ok, wOf, minM = MIN_M) => {
+  const walk = (lines, ok, wOf) => {
     const out = [];
     for (const line of lines ?? []) {
       let run = [];
@@ -130,7 +124,7 @@ export function extractFlowSeams(patch, field, skeleton) {
           m += Math.hypot((run[k].u - run[k - 1].u) * W,
             (run[k].v - run[k - 1].v) * H) * mpp;
         }
-        if (run.length >= 2 && m >= minM) out.push(run);
+        if (run.length >= 2 && m >= MIN_M) out.push(run);
         run = [];
       };
       for (const p of line) {
@@ -152,22 +146,15 @@ export function extractFlowSeams(patch, field, skeleton) {
     }
     return t;
   };
-  // Cyan provenance split: everything traced by the vSlope = 0 contour is a
-  // hillside split; anything the skeleton draw walk adds is a draw parting.
+  // Cyan provenance split: with the draw walk gone every parting line is a
+  // hillside split off the vSlope = 0 contour; partingDraw stays 0.
   const hillsideN = partingSeams.length;
   const hillsideLenM = totalM(partingSeams);
   if (skeleton && tdS && tsS) {
     const crest = (i) => -divS[i] > CONV_DEAD && tdS[i] > TD_MIN && tsS[i] >= TS_MIN;
     const crestW = (i) => clamp01(0.20 + 0.30 * clamp01(-divS[i] / CREST_FULL) +
       0.25 * clamp01(tsS[i] / TS_FULL));
-    // Draws part only when genuinely sunlit and diverging: cold pools (no
-    // heating) and faint twigs stay dark.
-    const draw = (i) => divS[i] > DIV_DRAW && tdS[i] > TD_DRAW;
-    const drawW = (i) => clamp01(0.22 + 0.45 * clamp01(divS[i] / CONV_FULL));
-    for (const tier of [skeleton.primary, skeleton.secondary]) {
-      rotorSeams.push(...walk(tier, crest, crestW));
-    }
-    partingSeams.push(...walk(skeleton.draws, draw, drawW, DRAW_MIN_M));
+    rotorSeams.push(...walk(skeleton.primary, crest, crestW));
   }
   const mean = (lines) => {
     let s = 0, n = 0;
