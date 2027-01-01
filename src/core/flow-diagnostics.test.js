@@ -113,23 +113,29 @@ test('convergence/separation: inward seam converges, outward separates, calm is 
   }
 });
 
-test('rotor fires on warm-meets-cold convergence and on a pure convergence funnel', () => {
+test('rotor fires on warm-meets-cold convergence; the calm funnel tail is gated', () => {
   // Converging flow into a seam where warm (+0.8) meets cool (-0.4) drive:
-  // the sign contrast unlocks the convergence term.
+  // the sign contrast unlocks the convergence term — wind-free, still fires.
   const seam = computeFlowDiagnostics(makeField(
     (x) => [x < W / 2 ? 1 : -1, 0, 0, 0],
     (x) => (x < W / 2 ? 0.8 : -0.4),
   ));
   assert.ok(seam.rotor[idx(15, 16)] > 0.2,
     `convergence at the warm/cool seam stalls into a rotor (${seam.rotor[idx(15, 16)]})`);
-  // Same flow, pure warm drive: no sign contrast, but the pure-convergence
-  // funnel still rolls the meeting air into a rotor (the saddle-col case).
+  // Pure warm drive, zero synoptic wind: the funnel tail is gated — calm
+  // air never invents a rotor out of gentle convergence.
   const warmOnly = computeFlowDiagnostics(makeField(
     (x) => [x < W / 2 ? 1 : -1, 0, 0, 0],
     () => 0.8,
   ));
-  assert.ok(warmOnly.rotor[idx(15, 16)] > 0.3,
-    `pure warm convergence funnels into a rotor (${warmOnly.rotor[idx(15, 16)]})`);
+  assert.equal(warmOnly.rotor[idx(15, 16)], 0, 'calm funnel tail gated to zero');
+  // Same funnel under real synoptic momentum: the gate opens and it rolls.
+  const windy = computeFlowDiagnostics(makeField(
+    (x) => [x < W / 2 ? 1 : -1, 0, 0.9, 0],
+    () => 0.8,
+  ));
+  assert.ok(windy.rotor[idx(15, 16)] > 0.3,
+    `synoptic funnel rolls (${windy.rotor[idx(15, 16)]})`);
   // Below the funnel gate the same convergence reads no rotor: gentle
   // piling-up never spawns.
   const gentle = computeFlowDiagnostics(makeField(
@@ -137,6 +143,30 @@ test('rotor fires on warm-meets-cold convergence and on a pure convergence funne
     () => 0.8,
   ));
   assert.equal(gentle.rotor[idx(15, 16)], 0, 'sub-gate convergence reads no rotor');
+});
+
+test('calm sun/shadow split: opposing thermal drives with zero wind read no rotor', () => {
+  // The 08:30 false-magenta case: warm anabatic (+0.5, north) beside cool
+  // drainage (-0.5, south), zero synoptic wind. The shadow-terminator seam
+  // is gentle thermal shear, not a breaking-wave collision.
+  const calm = computeFlowDiagnostics(makeField(
+    (x) => [0, x < W / 2 ? -0.5 : 0.5, 0, 0],
+    (x) => (x < W / 2 ? 0.5 : -0.5),
+  ));
+  let max = 0;
+  for (let i = 0; i < calm.rotor.length; i++) if (calm.rotor[i] > max) max = calm.rotor[i];
+  assert.ok(max < 0.1, `calm seam invents no rotor (max ${max})`);
+  assert.equal(calm.rotor[idx(15, 16)], 0, 'seam pixel west');
+  assert.equal(calm.rotor[idx(16, 16)], 0, 'seam pixel east');
+});
+
+test('active 5 mph head-on collision still produces a strong rotor', () => {
+  // 2.24 m/s west wind meeting a 1 m/s east upslope thermal head-on: the
+  // stall × clash path stays strong and bounded.
+  const field = computeFlowDiagnostics(makeField(() => [1, 0, -2.24, 0], () => 0.8));
+  assert.ok(field.rotor[idx(16, 16)] > 0.4,
+    `head-on collision stays strong (${field.rotor[idx(16, 16)]})`);
+  assert.ok(field.rotor[idx(16, 16)] <= 1, 'rotor bounded by 1');
 });
 
 test('maps are 0..1 Float32Arrays and stats agree with the maps', () => {

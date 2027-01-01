@@ -23,7 +23,10 @@
 //                on seam opposition (warm meets cool across a seam whose two
 //                sides run opposing net flows), or on a pure convergence
 //                funnel — strong convergence alone piles air up and rolls it,
-//                as over a saddle col with no warm/cool seam.
+//                as over a saddle col with no warm/cool seam. The seam and
+//                funnel paths are gated on real synoptic momentum
+//                (smoothstep on |vSyn|, 0.5→0.8 m/s): calm 0 mph air never
+//                invents shadow-edge rotors out of gentle thermal shear.
 //   parting      split seams: positive divergence weighted by
 //                1 − clamp01(netMag / 1.8) — fast coherent flow does not
 //                split; zero on uniform slopes (divergence ~ 0).
@@ -40,6 +43,8 @@ const ROTOR_SUM_MIN = 0.35;  // m/s: |vT| + |vS| below which stall reads 0
 const PARTING_NET = 1.8;     // m/s: net speed where the split weight dies
 const CONV_ROTOR_LO = 0.35;  // convergence where the pure-funnel rotor opens
 const CONV_ROTOR_HI = 0.80;  // convergence at which that rotor is full strength
+const SYN_GATE_LO = 0.5;    // m/s: |vSyn| where the seam/funnel rotor paths open
+const SYN_GATE_HI = 0.8;    // m/s: |vSyn| at which that gate is fully open
 export const TURB_SMOOTH_RADIUS = 1; // px: boxMean radius for the turbulence map
 export const TURB_WOBBLE = 0.35;     // turbulence level where particle wobble starts
 
@@ -134,6 +139,11 @@ export function computeFlowDiagnostics(field) {
   let turbAbove = 0;
   for (let i = 0; i < n; i++) {
     const gate = smoothstep(speed[i] / SPEED_GATE);
+    // Synoptic momentum gate: the seam-opposition and pure-funnel rotor
+    // paths need real wind energy. Calm air sliding across a shadow line
+    // is gentle thermal shear, not a breaking-wave collision.
+    const sMag = Math.hypot(synVx[i], synVy[i]);
+    const synGate = smoothstep((sMag - SYN_GATE_LO) / (SYN_GATE_HI - SYN_GATE_LO));
     convergence[i] = convS[i] * gate;
     separation[i] = sepS[i] * gate;
     // Warm-meets-cold contrast: sum of positive and negative thermal drives
@@ -164,10 +174,10 @@ export function computeFlowDiagnostics(field) {
     // open above CONV_ROTOR_LO so gentle convergence never spawns.
     const cg = smoothstep((convS[i] - CONV_ROTOR_LO) / (CONV_ROTOR_HI - CONV_ROTOR_LO));
     // Rotor: opposing collision stall, convergence across the seam, the
-    // seam's opposing streams, or the pure funnel; parting: split divergence
-    // damped by fast flow.
+    // seam's opposing streams (gated on synoptic momentum), or the pure
+    // funnel (same gate); parting: split divergence damped by fast flow.
     rotor[i] = Math.max(stall[i] * clamp01(clash[i]), convS[i] * contrast,
-      contrast * opp, convS[i] * cg);
+      contrast * opp * synGate, convS[i] * cg * synGate);
     parting[i] = sepS[i] * (1 - clamp01(speed[i] / PARTING_NET));
     if (turbulence[i] > TURB_WOBBLE) turbAbove++;
   }
